@@ -4,9 +4,10 @@
 
 use crate::acquisition::{AcqCommand, AcqEvent};
 use crate::capture::{MARGIN, Record, Recorder, TriggerSpec, Window};
+use crate::logger::{Logger, LoggerSummary, StopReason};
 use crate::render::Renderer;
 use crate::settings::{EdgeSel, Settings, TriggerMode};
-use crate::status::{Badge, BadgeLevel, History, RunState, Source, Status};
+use crate::status::{Badge, BadgeLevel, History, LoggerStatus, RunState, Source, Status, codes};
 use crossbeam_channel::{Receiver, Sender};
 use ripple_core::calibration::{Calibration, VoltLut};
 use ripple_core::device::DeviceInfo;
@@ -17,6 +18,7 @@ use ripple_core::trigger::Edge;
 use ripple_dsp::autoset::{self, AutosetInput, AutosetLimits, ChannelCapture};
 use ripple_dsp::measure;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -96,6 +98,12 @@ pub enum ProcCommand {
         channel: usize,
         reply: Sender<Result<CalibrationResult, String>>,
     },
+    LoggerStart {
+        path: PathBuf,
+        max_bytes: Option<u64>,
+        reply: Sender<Result<(), String>>,
+    },
+    LoggerStop(Sender<Result<LoggerSummary, String>>),
     Shutdown,
 }
 
@@ -189,6 +197,13 @@ pub struct Processor {
     last_lost_events: u64,
     error: Option<String>,
     status: Status,
+
+    logger: Option<Logger>,
+    /// Bytes received since the current stream segment began (channel
+    /// alignment for the logger).
+    seg_bytes: u64,
+    /// The last recording's outcome, shown as a badge for a while.
+    logger_note: Option<(BadgeLevel, String, Instant)>,
 }
 
 impl Processor {
@@ -247,6 +262,9 @@ impl Processor {
             last_lost_events: 0,
             error: None,
             status: Status::default(),
+            logger: None,
+            seg_bytes: 0,
+            logger_note: None,
         }
     }
 
@@ -260,6 +278,7 @@ impl Processor {
         loop {
             while let Ok(cmd) = self.commands.try_recv() {
                 if !self.command(cmd) {
+                    self.shutdown_logger();
                     let _ = self.acq.send(AcqCommand::Shutdown);
                     return;
                 }
@@ -297,6 +316,7 @@ impl Processor {
                 self.emit_status();
             }
             if self.consumer.is_abandoned() {
+                self.shutdown_logger();
                 return;
             }
             if got == 0 && !produced {
@@ -371,6 +391,7 @@ impl Processor {
                 self.dirty = true;
             }
             ProcCommand::DeviceReplaced { forced, file } => {
+                self.stop_logger(StopReason::SourceEnded, Some("source changed".into()), None);
                 self.forced = forced;
                 self.file = file;
                 self.applied = None;
@@ -388,6 +409,23 @@ impl Processor {
                 channel,
                 reply,
             } => self.start_cal(step, channel, reply),
+            ProcCommand::LoggerStart {
+                path,
+                max_bytes,
+                reply,
+            } => {
+                let r = self.start_logger(path, max_bytes);
+                let _ = reply.send(r);
+                self.emit_status();
+            }
+            ProcCommand::LoggerStop(reply) => {
+                self.poll_logger();
+                if self.logger.as_ref().is_some_and(|l| !l.stopping) {
+                    self.stop_logger(StopReason::Requested, None, Some(reply));
+                } else {
+                    let _ = reply.send(Err("the logger is not recording".into()));
+                }
+            }
             ProcCommand::Shutdown => return false,
         }
         true
@@ -420,8 +458,10 @@ impl Processor {
     }
 
     fn set_mode(&mut self, mode: Mode) {
-        let streaming = matches!(mode, Mode::Running | Mode::SingleArmed);
-        let was = matches!(self.mode, Mode::Running | Mode::SingleArmed);
+        // The logger keeps the device streaming whatever the display does.
+        let logging = self.logging();
+        let streaming = logging || matches!(mode, Mode::Running | Mode::SingleArmed);
+        let was = logging || matches!(self.mode, Mode::Running | Mode::SingleArmed);
         self.mode = mode;
         if mode == Mode::SingleArmed {
             self.single_done = false;
@@ -464,6 +504,7 @@ impl Processor {
                 self.connected = true;
             }
             AcqEvent::Error(e) => {
+                self.stop_logger(StopReason::Error, Some(format!("logger: {e}")), None);
                 self.error = Some(e);
                 if matches!(self.mode, Mode::Running | Mode::SingleArmed) {
                     self.mode = Mode::Stopped;
@@ -476,6 +517,11 @@ impl Processor {
     // ----- configuration ----------------------------------------------------
 
     fn desired_config(&self) -> DeviceConfig {
+        // A recording pins the hardware configuration: any restart would
+        // leave a gap in the file. Changes apply when logging stops.
+        if let Some(l) = self.logger.as_ref().filter(|l| !l.stopping) {
+            return l.config;
+        }
         let mut cfg = self.settings.device_config();
         if let Some(f) = self.forced {
             let (coupling, cal_output) = (cfg.coupling, cfg.cal_output);
@@ -560,6 +606,10 @@ impl Processor {
     // ----- stream -----------------------------------------------------------
 
     fn on_data(&mut self, data: &[u8]) {
+        self.seg_bytes += data.len() as u64;
+        if let Some(Err(e)) = self.logger.as_mut().map(|l| l.push(data)) {
+            self.stop_logger(StopReason::Error, Some(e.to_string()), None);
+        }
         if let Some(c) = &mut self.collect {
             if c.started {
                 let ch = c.config.channels.count();
@@ -601,6 +651,22 @@ impl Processor {
     fn on_event(&mut self, e: StreamEvent) {
         match e {
             StreamEvent::Segment { config } => {
+                self.seg_bytes = 0;
+                let problem = match self.logger.as_mut().filter(|l| !l.stopping) {
+                    Some(l) if !l.armed => {
+                        Some("acquisition restarted: logging stopped to avoid a gap")
+                    }
+                    Some(l) if l.config == config => {
+                        l.armed = false;
+                        l.skip = 0;
+                        None
+                    }
+                    Some(_) => Some("the hardware configuration changed: logging stopped"),
+                    None => None,
+                };
+                if let Some(p) = problem {
+                    self.stop_logger(StopReason::Error, Some(p.into()), None);
+                }
                 self.applied = Some(config);
                 if let Some(c) = &mut self.collect {
                     if config == c.config {
@@ -618,10 +684,20 @@ impl Processor {
                 self.renderer.reset_accumulators();
             }
             StreamEvent::Lost { .. } => {
+                self.stop_logger(
+                    StopReason::Error,
+                    Some("samples lost: logging stopped".into()),
+                    None,
+                );
                 self.recorder.discontinuity();
                 self.lost_since = Some(Instant::now());
             }
             StreamEvent::Disconnected => {
+                self.stop_logger(
+                    StopReason::SourceEnded,
+                    Some("scope disconnected".into()),
+                    None,
+                );
                 self.connected = false;
                 self.emit_status();
             }
@@ -630,6 +706,11 @@ impl Processor {
                 self.emit_status();
             }
             StreamEvent::EndOfStream => {
+                self.stop_logger(
+                    StopReason::SourceEnded,
+                    Some("end of the replayed file".into()),
+                    None,
+                );
                 if matches!(self.mode, Mode::Running | Mode::SingleArmed) {
                     if let Some(cfg) = self.applied {
                         let w = self.window(&cfg);
@@ -787,6 +868,7 @@ impl Processor {
     // ----- status -----------------------------------------------------------
 
     fn emit_status(&mut self) {
+        self.poll_logger();
         let now = Instant::now();
         let el = now.duration_since(self.fps_since).as_secs_f32();
         if el >= 1.0 {
@@ -928,6 +1010,31 @@ impl Processor {
                 text: "Two channels: rate limited to 15 MS/s (turn CH2 off for 30 MS/s)".into(),
             });
         }
+        s.logger = self.logger.as_ref().filter(|l| !l.stopping).map(|l| {
+            let samples = l.shared.samples.load(Ordering::Relaxed);
+            LoggerStatus {
+                path: l.path.clone(),
+                bytes: l.shared.bytes.load(Ordering::Relaxed),
+                samples,
+                seconds: samples as f64 / f64::from(l.config.rate.hz().max(1)),
+            }
+        });
+        if let Some(l) = &s.logger {
+            s.messages.push(Badge {
+                level: BadgeLevel::Info,
+                code: codes::LOGGER,
+                text: format!("Recording: {:.1} s", l.seconds),
+            });
+        } else if let Some((level, text, at)) = &self.logger_note {
+            let keep = if *level == BadgeLevel::Error { 30 } else { 10 };
+            if now.duration_since(*at) < Duration::from_secs(keep) {
+                s.messages.push(Badge {
+                    level: *level,
+                    code: codes::LOGGER,
+                    text: text.clone(),
+                });
+            }
+        }
         self.sink.status(&self.status);
         self.last_status = now;
     }
@@ -963,6 +1070,10 @@ impl Processor {
     }
 
     fn start_autoset(&mut self, reply: Sender<Result<Settings, String>>) {
+        if self.logging() {
+            let _ = reply.send(Err("not while the data logger is recording".into()));
+            return;
+        }
         if self.task.is_some() {
             let _ = reply.send(Err("busy".into()));
             return;
@@ -998,6 +1109,10 @@ impl Processor {
         channel: usize,
         reply: Sender<Result<CalibrationResult, String>>,
     ) {
+        if self.logging() {
+            let _ = reply.send(Err("not while the data logger is recording".into()));
+            return;
+        }
         if self.task.is_some() {
             let _ = reply.send(Err("busy".into()));
             return;
@@ -1260,6 +1375,154 @@ impl Processor {
                 }
             }
         }
+    }
+}
+
+// ----- data logger -------------------------------------------------------------
+
+impl Processor {
+    /// A recording is running (not just finishing).
+    fn logging(&self) -> bool {
+        self.logger.as_ref().is_some_and(|l| !l.stopping)
+    }
+
+    fn start_logger(&mut self, path: PathBuf, max_bytes: Option<u64>) -> Result<(), String> {
+        self.poll_logger();
+        if self.logger.is_some() {
+            return Err("the logger is already recording".into());
+        }
+        if self.task.is_some() {
+            return Err("busy".into());
+        }
+        if !self.connected {
+            return Err("the scope is disconnected".into());
+        }
+        let streaming = matches!(self.mode, Mode::Running | Mode::SingleArmed);
+        let cfg = match self.applied {
+            Some(a) if streaming => a,
+            _ => self.desired_config(),
+        };
+        let device = self.device.clone().unwrap_or(DeviceInfo {
+            kind: ripple_core::DeviceKind::Simulator,
+            name: "unknown".into(),
+            serial: None,
+            firmware: None,
+        });
+        let mut meta = ripple_file::CaptureMeta::new(device, cfg, self.calibration);
+        for ch in 0..2 {
+            meta.channels[ch] = ripple_file::ChannelMeta {
+                enabled: self.settings.channels[ch].enabled && ch < cfg.channels.count(),
+                probe: f32::from(self.settings.channels[ch].probe.max(1)),
+            };
+        }
+        meta.display = serde_json::to_value(&self.settings).unwrap_or(serde_json::Value::Null);
+        meta.tags = vec!["logger".into()];
+        let mut l = Logger::start(path, &meta, max_bytes)?;
+        if streaming && self.applied == Some(cfg) {
+            // Join the running segment on a whole sample.
+            l.armed = false;
+            l.skip = (self.seg_bytes % cfg.channels.count() as u64) as usize;
+        }
+        self.logger = Some(l);
+        self.logger_note = None;
+        if !streaming {
+            // Display stopped or paused: stream for the logger only; the
+            // recording starts with the new segment.
+            self.reconfigure();
+            let _ = self.acq.send(AcqCommand::Start);
+        }
+        Ok(())
+    }
+
+    /// Ask the writer to finish the file. Nothing happens if no recording
+    /// is running.
+    fn stop_logger(
+        &mut self,
+        reason: StopReason,
+        message: Option<String>,
+        reply: Option<Sender<Result<LoggerSummary, String>>>,
+    ) {
+        let Some(l) = self.logger.as_mut().filter(|l| !l.stopping) else {
+            if let Some(r) = reply {
+                let _ = r.send(Err("the logger is not recording".into()));
+            }
+            return;
+        };
+        l.stop(reason, message, reply);
+        self.after_logging();
+    }
+
+    /// The device no longer has to stream for the logger: follow the
+    /// display mode and the current settings again.
+    fn after_logging(&mut self) {
+        self.reconfigure();
+        if !matches!(self.mode, Mode::Running | Mode::SingleArmed) && self.task.is_none() {
+            let _ = self.acq.send(AcqCommand::Stop);
+        }
+    }
+
+    /// Collect the writer's result once it has finished.
+    fn poll_logger(&mut self) {
+        let Some(l) = &mut self.logger else { return };
+        let was_logging = !l.stopping;
+        let result = match l.done.try_recv() {
+            Ok(r) => r,
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                Err("the logger thread ended unexpectedly".into())
+            }
+        };
+        l.join();
+        self.logger = None;
+        let now = Instant::now();
+        self.logger_note = Some(match result {
+            Ok(sum) => {
+                let file = std::path::Path::new(&sum.path)
+                    .file_name()
+                    .map_or_else(|| sum.path.clone(), |n| n.to_string_lossy().into_owned());
+                match sum.reason {
+                    StopReason::Error => (
+                        BadgeLevel::Error,
+                        format!(
+                            "{} ({:.1} s kept in {file})",
+                            sum.message.as_deref().unwrap_or("logger error"),
+                            sum.seconds
+                        ),
+                        now,
+                    ),
+                    StopReason::SourceEnded => (
+                        BadgeLevel::Warn,
+                        format!(
+                            "Logger stopped: {} ({:.1} s saved to {file})",
+                            sum.message.as_deref().unwrap_or("source ended"),
+                            sum.seconds
+                        ),
+                        now,
+                    ),
+                    StopReason::SizeLimit | StopReason::Requested => (
+                        BadgeLevel::Info,
+                        format!("Logger saved {:.1} s to {file}", sum.seconds),
+                        now,
+                    ),
+                }
+            }
+            Err(e) => (BadgeLevel::Error, e, now),
+        });
+        if was_logging {
+            // It stopped on its own (size limit or a write error).
+            self.after_logging();
+        }
+    }
+
+    /// Finish the file before the engine exits.
+    fn shutdown_logger(&mut self) {
+        if let Some(l) = &mut self.logger {
+            if !l.stopping {
+                l.stop(StopReason::Requested, None, None);
+            }
+            l.join();
+        }
+        self.logger = None;
     }
 }
 

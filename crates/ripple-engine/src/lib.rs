@@ -4,12 +4,14 @@
 pub mod acquisition;
 pub mod capture;
 pub mod engine;
+pub mod logger;
 pub mod processor;
 pub mod render;
 pub mod settings;
 pub mod status;
 
 pub use engine::{Engine, EngineError};
+pub use logger::{LoggerSummary, StopReason};
 pub use processor::{CalStep, CalibrationResult, RunAction, Sink, Snapshot};
 pub use settings::Settings;
 pub use status::Status;
