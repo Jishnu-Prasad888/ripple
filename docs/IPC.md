@@ -283,15 +283,36 @@ thresholds). The **trigger point**, the moment placed at `position`, is:
 ```ts
 interface DecoderSettings {
   enabled: boolean;
-  kind: "uart" | "i2c" | "spi";
+  kind: "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can";   // v3 adds the last five
   threshold: [number | null, number | null];   // volts per channel; null = auto (midway between levels)
   format: "hex" | "dec" | "ascii" | "bin";     // frontend only
   uart: { channel: 0 | 1; baud: number; dataBits: 5 | 6 | 7 | 8 | 9; parity: "none" | "even" | "odd";
           stopBits: 1 | 1.5 | 2; idleLow: boolean };
   i2c:  { scl: 0 | 1; sda: 0 | 1 };
   spi:  { clk: 0 | 1; data: 0 | 1; cpol: 0 | 1; cpha: 0 | 1; bits: number; msbFirst: boolean; gap: number };
+  // v3
+  onewire: { channel: 0 | 1 };
+  ws2812:  { channel: 0 | 1 };
+  nec:     { channel: 0 | 1; activeLow: boolean };                // default true (IR receiver output)
+  pwm:     { channel: 0 | 1; activeLow: boolean; servo: boolean }; // servo: frontend only
+  can:     { channel: 0 | 1; bitrate: number; invert: boolean };   // 1 k..1 M b/s, default 500 k
 }
 ```
+
+The single-line protocols (v3) work from pulse widths or a bit clock:
+
+- **1-Wire** (standard speed): a low pulse ≥ 380 µs is a reset; a 50–300 µs
+  low within 80 µs of it is the presence pulse; other slots are 1 when
+  shorter than 30 µs. Bytes are LSB first.
+- **WS2812:** high pulses longer than 0.6 µs are 1s; 24 bits per LED in
+  G, R, B order are reported as `0xRRGGBB`; a low gap over 50 µs is a reset.
+- **NEC IR:** 9 ms leader, 4.5 ms space, 32 bits LSB first (pulse-distance),
+  timings ±30 %. A 9 ms + 2.25 ms leader is a repeat code. An address whose
+  inverse does not match is extended NEC (16-bit address).
+- **PWM:** one annotation per period, active edge to active edge.
+- **CAN:** classic 2.0A/B at a set bit rate, sampled at 60 % of the bit
+  and resynchronised on every edge; stuff bits are removed and the CRC-15
+  is checked. Extended IDs come as the 11-bit base and the 18-bit rest.
 
 The 6022BE has two channels, so SPI decodes clock plus one data line and
 has no chip select: a word starts at the first clock edge after an idle
@@ -304,8 +325,15 @@ gap of at least `gap` seconds (default 10 µs).
 | UART | 0 data (byte), 1 framing error (byte as read), 2 parity error (byte), 3 break |
 | I²C | 10 start, 11 repeated start, 12 stop, 13 address (`addr7 << 1 \| rw`), 14 data (byte), 15 ACK, 16 NACK |
 | SPI | 20 data (word), 21 incomplete word (bits read so far) |
+| 1-Wire | 30 reset, 31 presence, 32 data (byte) |
+| WS2812 | 40 LED (`0xRRGGBB`), 41 reset |
+| NEC IR | 50 address (8 or 16 bits), 51 command, 52 repeat, 53 command whose inverse did not match (command) |
+| PWM | 60 period (duty cycle in 0.01 %) |
+| CAN | 70 ID (11-bit base), 71 extended ID (low 18 bits), 72 DLC (bit 8 = remote frame), 73 data, 74 CRC ok (CRC), 75 CRC error (CRC as received), 76 ACK, 77 no ACK, 78 stuff error |
 
-Codes 1, 2, 3, 16 and 21 count as errors for `decode` triggers.
+Codes 1, 2, 3, 16, 21, 53, 75, 77 and 78 count as errors for `decode`
+triggers. Codes 0, 13, 14, 20, 32, 40, 50, 51, 70, 71 and 73 carry a value
+that `match: "value"` compares.
 
 ```ts
 interface AnalysisSettings {

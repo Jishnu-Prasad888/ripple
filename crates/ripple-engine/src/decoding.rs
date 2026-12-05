@@ -4,8 +4,9 @@
 use crate::settings::{DecodeMatch, DecoderKind, DecoderSettings, Parity};
 use ripple_core::frame::annotation;
 use ripple_dsp::decode::{
-    self, Annotation, Decoder, I2cConfig, I2cDecoder, SpiConfig, SpiDecoder, UartConfig,
-    UartDecoder,
+    self, Annotation, CanConfig, CanDecoder, Decoder, I2cConfig, I2cDecoder, NecConfig, NecDecoder,
+    OneWireConfig, OneWireDecoder, PwmConfig, PwmDecoder, SpiConfig, SpiDecoder, UartConfig,
+    UartDecoder, Ws2812Config, Ws2812Decoder,
 };
 
 /// A fully resolved decoder configuration (sample-based, raw thresholds).
@@ -14,6 +15,11 @@ pub enum DecoderSpec {
     Uart(UartConfig),
     I2c(I2cConfig),
     Spi(SpiConfig),
+    OneWire(OneWireConfig),
+    Ws2812(Ws2812Config),
+    Nec(NecConfig),
+    Pwm(PwmConfig),
+    Can(CanConfig),
 }
 
 impl DecoderSpec {
@@ -55,6 +61,33 @@ impl DecoderSpec {
                     threshold,
                 })
             }
+            DecoderKind::Onewire => DecoderSpec::OneWire(OneWireConfig {
+                channel: ch(d.onewire.channel),
+                samples_per_us: sample_rate_hz * 1e-6,
+                threshold: threshold[ch(d.onewire.channel)],
+            }),
+            DecoderKind::Ws2812 => DecoderSpec::Ws2812(Ws2812Config {
+                channel: ch(d.ws2812.channel),
+                samples_per_us: sample_rate_hz * 1e-6,
+                threshold: threshold[ch(d.ws2812.channel)],
+            }),
+            DecoderKind::Nec => DecoderSpec::Nec(NecConfig {
+                channel: ch(d.nec.channel),
+                samples_per_us: sample_rate_hz * 1e-6,
+                active_low: d.nec.active_low,
+                threshold: threshold[ch(d.nec.channel)],
+            }),
+            DecoderKind::Pwm => DecoderSpec::Pwm(PwmConfig {
+                channel: ch(d.pwm.channel),
+                active_low: d.pwm.active_low,
+                threshold: threshold[ch(d.pwm.channel)],
+            }),
+            DecoderKind::Can => DecoderSpec::Can(CanConfig {
+                channel: ch(d.can.channel),
+                samples_per_bit: sample_rate_hz / d.can.bitrate.max(1.0),
+                invert: d.can.invert,
+                threshold: threshold[ch(d.can.channel)],
+            }),
         }
     }
 
@@ -63,6 +96,11 @@ impl DecoderSpec {
             DecoderSpec::Uart(c) => Box::new(UartDecoder::new(c)),
             DecoderSpec::I2c(c) => Box::new(I2cDecoder::new(c)),
             DecoderSpec::Spi(c) => Box::new(SpiDecoder::new(c)),
+            DecoderSpec::OneWire(c) => Box::new(OneWireDecoder::new(c)),
+            DecoderSpec::Ws2812(c) => Box::new(Ws2812Decoder::new(c)),
+            DecoderSpec::Nec(c) => Box::new(NecDecoder::new(c)),
+            DecoderSpec::Pwm(c) => Box::new(PwmDecoder::new(c)),
+            DecoderSpec::Can(c) => Box::new(CanDecoder::new(c)),
         }
     }
 }
@@ -141,5 +179,54 @@ mod tests {
         };
         assert!((c.samples_per_bit - 100.0).abs() < 1e-9);
         assert_eq!(c.threshold, 100.0);
+    }
+
+    #[test]
+    fn v3_specs_from_settings() {
+        let mut d = DecoderSettings {
+            kind: DecoderKind::Can,
+            ..Default::default()
+        };
+        d.can.channel = 1;
+        d.can.bitrate = 250_000.0;
+        let DecoderSpec::Can(c) = DecoderSpec::new(&d, 10e6, [100.0, 120.0]) else {
+            panic!("can");
+        };
+        assert!((c.samples_per_bit - 40.0).abs() < 1e-9);
+        assert_eq!((c.channel, c.threshold), (1, 120.0));
+        assert!(d.uses_channel(1) && !d.uses_channel(0));
+        d.kind = DecoderKind::Onewire;
+        let DecoderSpec::OneWire(o) = DecoderSpec::new(&d, 4e6, [100.0, 120.0]) else {
+            panic!("onewire");
+        };
+        assert!((o.samples_per_us - 4.0).abs() < 1e-9);
+        // Every kind builds a decoder.
+        for k in [
+            DecoderKind::Uart,
+            DecoderKind::I2c,
+            DecoderKind::Spi,
+            DecoderKind::Onewire,
+            DecoderKind::Ws2812,
+            DecoderKind::Nec,
+            DecoderKind::Pwm,
+            DecoderKind::Can,
+        ] {
+            d.kind = k;
+            let _ = DecoderSpec::new(&d, 1e6, [128.0; 2]).build();
+        }
+    }
+
+    #[test]
+    fn v3_kinds_round_trip_json() {
+        let d = DecoderSettings {
+            kind: DecoderKind::Ws2812,
+            ..Default::default()
+        };
+        let j = serde_json::to_value(d).unwrap();
+        assert_eq!(j["kind"], "ws2812");
+        assert_eq!(j["can"]["bitrate"], 500000.0);
+        assert_eq!(j["nec"]["activeLow"], true);
+        let back: DecoderSettings = serde_json::from_value(j).unwrap();
+        assert_eq!(back.kind, DecoderKind::Ws2812);
     }
 }

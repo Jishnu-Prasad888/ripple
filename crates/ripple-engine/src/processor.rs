@@ -1008,8 +1008,7 @@ impl Processor {
             s.messages.push(Badge {
                 level: BadgeLevel::Warn,
                 code: codes::DECODE_ERROR,
-                text: "Decoder errors in this record (framing, parity, NACK or incomplete word)"
-                    .into(),
+                text: "Decoder errors in this record (framing, parity, NACK, CRC, stuffing or incomplete word)".into(),
             });
         }
         if let Some((tested, failed)) = fi.mask.filter(|m| m.1 > 0) {

@@ -1,4 +1,5 @@
-//! Serial protocol decoders (UART, I²C, SPI) on raw 8-bit samples.
+//! Protocol decoders on raw 8-bit samples: UART, I²C and SPI, and (v3)
+//! 1-Wire, WS2812, NEC IR, PWM and CAN.
 //!
 //! Decoders are incremental: [`Decoder::feed`] takes consecutive blocks of
 //! both channels and state spans calls, so a frame may straddle blocks.
@@ -7,13 +8,23 @@
 //! is a list of [`Annotation`]s with absolute sample indices and the codes
 //! of the table in `docs/IPC.md`. No allocation beyond pushing to `out`.
 
+mod can;
 mod i2c;
+mod nec;
+mod onewire;
+mod pwm;
 mod spi;
 mod uart;
+mod ws2812;
 
+pub use can::{CanConfig, CanDecoder};
 pub use i2c::{I2cConfig, I2cDecoder};
+pub use nec::{NecConfig, NecDecoder};
+pub use onewire::{OneWireConfig, OneWireDecoder};
+pub use pwm::{PwmConfig, PwmDecoder};
 pub use spi::{SpiConfig, SpiDecoder};
 pub use uart::{Parity, UartConfig, UartDecoder};
+pub use ws2812::{Ws2812Config, Ws2812Decoder};
 
 /// Hysteresis of the logic-level detectors, ± raw codes around the
 /// threshold.
@@ -41,6 +52,44 @@ pub mod code {
     pub const SPI_DATA: u16 = 20;
     /// SPI word cut short by an idle gap (value: the bits read so far).
     pub const SPI_INCOMPLETE: u16 = 21;
+    /// 1-Wire reset pulse.
+    pub const OW_RESET: u16 = 30;
+    /// 1-Wire presence pulse from a device.
+    pub const OW_PRESENCE: u16 = 31;
+    /// 1-Wire byte, LSB first (value: the byte).
+    pub const OW_DATA: u16 = 32;
+    /// WS2812 LED colour (value: `0xRRGGBB`, reordered from the wire's GRB).
+    pub const WS_LED: u16 = 40;
+    /// WS2812 reset (latch) gap.
+    pub const WS_RESET: u16 = 41;
+    /// NEC address (value: 8-bit address, or 16-bit for extended NEC).
+    pub const NEC_ADDRESS: u16 = 50;
+    /// NEC command (value: the command byte).
+    pub const NEC_COMMAND: u16 = 51;
+    /// NEC repeat code.
+    pub const NEC_REPEAT: u16 = 52;
+    /// NEC command whose inverse did not match (value: command as read).
+    pub const NEC_ERROR: u16 = 53;
+    /// One PWM period (value: duty cycle in 0.01 %).
+    pub const PWM_PERIOD: u16 = 60;
+    /// CAN identifier, the 11-bit base (value: the ID).
+    pub const CAN_ID: u16 = 70;
+    /// CAN extended identifier, the low 18 bits (value: them).
+    pub const CAN_EXT_ID: u16 = 71;
+    /// CAN data length code (value: DLC; bit 8 set for a remote frame).
+    pub const CAN_DLC: u16 = 72;
+    /// CAN data byte.
+    pub const CAN_DATA: u16 = 73;
+    /// CAN CRC that matched (value: the CRC).
+    pub const CAN_CRC: u16 = 74;
+    /// CAN CRC that did not match (value: the CRC as received).
+    pub const CAN_CRC_ERROR: u16 = 75;
+    /// CAN ACK slot driven dominant by a receiver.
+    pub const CAN_ACK: u16 = 76;
+    /// CAN ACK slot left recessive: nobody acknowledged.
+    pub const CAN_NACK: u16 = 77;
+    /// CAN bit-stuffing violation (six equal bits).
+    pub const CAN_STUFF_ERROR: u16 = 78;
 }
 
 /// True for the codes that count as errors for `decode` triggers.
@@ -52,6 +101,10 @@ pub fn is_error(code: u16) -> bool {
             | code::UART_BREAK
             | code::I2C_NACK
             | code::SPI_INCOMPLETE
+            | code::NEC_ERROR
+            | code::CAN_CRC_ERROR
+            | code::CAN_NACK
+            | code::CAN_STUFF_ERROR
     )
 }
 
@@ -171,6 +224,56 @@ fn cross(p: f32, s: f32, t: f32, i: u64) -> f64 {
     i as f64 - 1.0 + f64::from(frac)
 }
 
+/// A line's completed pulses: each toggle closes the segment before it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Pulses {
+    pub line: Line,
+    last: Option<f64>,
+}
+
+/// A stretch of constant level from `start` to `end` (fractional indices).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Segment {
+    pub high: bool,
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Segment {
+    pub fn len(&self) -> f64 {
+        self.end - self.start
+    }
+}
+
+impl Pulses {
+    pub fn new(threshold: f32) -> Pulses {
+        Pulses {
+            line: Line::new(threshold),
+            last: None,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.line.reset();
+        self.last = None;
+    }
+
+    /// Feed one sample; returns the segment that just ended, if any. The
+    /// first segment (before any toggle) has no known start and is skipped.
+    #[inline]
+    pub fn step(&mut self, i: u64, s: u8) -> Option<Segment> {
+        let t = self.line.step(i, s)?;
+        let high = self.line.high.unwrap_or(false);
+        let seg = self.last.map(|start| Segment {
+            high: !high,
+            start,
+            end: t,
+        });
+        self.last = Some(t);
+        seg
+    }
+}
+
 /// Absolute sample index nearest to a fractional time (clamped at 0).
 #[inline]
 pub(crate) fn idx(t: f64) -> u64 {
@@ -246,7 +349,7 @@ mod tests {
 
     #[test]
     fn error_codes() {
-        for c in [1, 2, 3, 16, 21] {
+        for c in [1, 2, 3, 16, 21, 53, 75, 77, 78] {
             assert!(is_error(c));
         }
         for c in [0, 10, 11, 12, 13, 14, 15, 20] {

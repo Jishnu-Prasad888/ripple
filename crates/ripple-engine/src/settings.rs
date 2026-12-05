@@ -309,6 +309,66 @@ pub enum DecoderKind {
     Uart,
     I2c,
     Spi,
+    /// v3
+    Onewire,
+    Ws2812,
+    Nec,
+    Pwm,
+    Can,
+}
+
+/// Single-line decoders that need only the input channel (1-Wire, WS2812).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LineDecoderSettings {
+    pub channel: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NecSettings {
+    pub channel: u8,
+    /// Marks are low (an IR receiver module's output).
+    pub active_low: bool,
+}
+
+impl Default for NecSettings {
+    fn default() -> Self {
+        NecSettings {
+            channel: 0,
+            active_low: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PwmSettings {
+    pub channel: u8,
+    pub active_low: bool,
+    /// Show pulse widths in µs (hobby servos) rather than duty and frequency
+    /// (frontend only).
+    pub servo: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CanSettings {
+    pub channel: u8,
+    /// Bits per second.
+    pub bitrate: f64,
+    /// Dominant is high (a line probed before an inverting stage).
+    pub invert: bool,
+}
+
+impl Default for CanSettings {
+    fn default() -> Self {
+        CanSettings {
+            channel: 0,
+            bitrate: 500_000.0,
+            invert: false,
+        }
+    }
 }
 
 /// How the frontend prints decoded values (frontend only).
@@ -375,6 +435,11 @@ pub struct DecoderSettings {
     pub uart: UartSettings,
     pub i2c: I2cSettings,
     pub spi: SpiSettings,
+    pub onewire: LineDecoderSettings,
+    pub ws2812: LineDecoderSettings,
+    pub nec: NecSettings,
+    pub pwm: PwmSettings,
+    pub can: CanSettings,
 }
 
 impl DecoderSettings {
@@ -384,6 +449,11 @@ impl DecoderSettings {
             DecoderKind::Uart => self.uart.channel == ch,
             DecoderKind::I2c => self.i2c.scl == ch || self.i2c.sda == ch,
             DecoderKind::Spi => self.spi.clk == ch || self.spi.data == ch,
+            DecoderKind::Onewire => self.onewire.channel == ch,
+            DecoderKind::Ws2812 => self.ws2812.channel == ch,
+            DecoderKind::Nec => self.nec.channel == ch,
+            DecoderKind::Pwm => self.pwm.channel == ch,
+            DecoderKind::Can => self.can.channel == ch,
         }
     }
 }
@@ -684,6 +754,11 @@ impl Default for DecoderSettings {
             uart: UartSettings::default(),
             i2c: I2cSettings::default(),
             spi: SpiSettings::default(),
+            onewire: LineDecoderSettings::default(),
+            ws2812: LineDecoderSettings::default(),
+            nec: NecSettings::default(),
+            pwm: PwmSettings::default(),
+            can: CanSettings::default(),
         }
     }
 }
@@ -882,6 +957,12 @@ impl Settings {
             };
             d.i2c.scl = d.i2c.scl.min(1);
             d.i2c.sda = d.i2c.sda.min(1);
+            d.onewire.channel = d.onewire.channel.min(1);
+            d.ws2812.channel = d.ws2812.channel.min(1);
+            d.nec.channel = d.nec.channel.min(1);
+            d.pwm.channel = d.pwm.channel.min(1);
+            d.can.channel = d.can.channel.min(1);
+            d.can.bitrate = finite_or(d.can.bitrate, 500_000.0).clamp(1_000.0, 1e6);
             let p = &mut d.spi;
             p.clk = p.clk.min(1);
             p.data = p.data.min(1);

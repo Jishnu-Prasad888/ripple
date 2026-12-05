@@ -113,20 +113,61 @@ pub mod annotation {
     pub const SPI_DATA: u32 = 20;
     /// Value: the bits read so far.
     pub const SPI_INCOMPLETE: u32 = 21;
+    // v3 (see `ripple_dsp::decode::code` for the meanings)
+    pub const OW_RESET: u32 = 30;
+    pub const OW_PRESENCE: u32 = 31;
+    pub const OW_DATA: u32 = 32;
+    pub const WS_LED: u32 = 40;
+    pub const WS_RESET: u32 = 41;
+    pub const NEC_ADDRESS: u32 = 50;
+    pub const NEC_COMMAND: u32 = 51;
+    pub const NEC_REPEAT: u32 = 52;
+    pub const NEC_ERROR: u32 = 53;
+    pub const PWM_PERIOD: u32 = 60;
+    pub const CAN_ID: u32 = 70;
+    pub const CAN_EXT_ID: u32 = 71;
+    pub const CAN_DLC: u32 = 72;
+    pub const CAN_DATA: u32 = 73;
+    pub const CAN_CRC: u32 = 74;
+    pub const CAN_CRC_ERROR: u32 = 75;
+    pub const CAN_ACK: u32 = 76;
+    pub const CAN_NACK: u32 = 77;
+    pub const CAN_STUFF_ERROR: u32 = 78;
 
     /// Codes that count as errors for `decode` triggers and the
     /// `decode-error` badge.
     pub fn is_error(code: u32) -> bool {
         matches!(
             code,
-            UART_FRAMING_ERROR | UART_PARITY_ERROR | UART_BREAK | I2C_NACK | SPI_INCOMPLETE
+            UART_FRAMING_ERROR
+                | UART_PARITY_ERROR
+                | UART_BREAK
+                | I2C_NACK
+                | SPI_INCOMPLETE
+                | NEC_ERROR
+                | CAN_CRC_ERROR
+                | CAN_NACK
+                | CAN_STUFF_ERROR
         )
     }
 
     /// Codes that carry a data value (matched by `decode` triggers with
     /// `match: "value"`).
     pub fn is_data(code: u32) -> bool {
-        matches!(code, UART_DATA | I2C_ADDRESS | I2C_DATA | SPI_DATA)
+        matches!(
+            code,
+            UART_DATA
+                | I2C_ADDRESS
+                | I2C_DATA
+                | SPI_DATA
+                | OW_DATA
+                | WS_LED
+                | NEC_ADDRESS
+                | NEC_COMMAND
+                | CAN_ID
+                | CAN_EXT_ID
+                | CAN_DATA
+        )
     }
 }
 
