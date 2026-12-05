@@ -69,6 +69,17 @@ enum Command {
         #[arg(long)]
         hz: u32,
     },
+    /// Run the engine without a window and serve SCPI-style remote control
+    /// on 127.0.0.1 (see docs/IPC.md, "Remote control").
+    Serve {
+        /// TCP port; 0 picks a free one. The address is printed on stdout.
+        #[arg(long, default_value_t = ripple_engine::remote::DEFAULT_PORT)]
+        port: u16,
+        /// Use the simulator (1 kHz sine on CH1, 1 kHz square on CH2)
+        /// instead of the scope.
+        #[arg(long)]
+        demo: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -97,6 +108,29 @@ fn main() -> Result<()> {
         Command::Bench { secs, rate, ch } => bench(secs, rate.as_deref(), ch),
         Command::EepromRead { addr, len } => eeprom_read(addr, len),
         Command::CalOut { hz } => cal_out(hz),
+        Command::Serve { port, demo } => serve(port, demo),
+    }
+}
+
+fn serve(port: u16, demo: bool) -> Result<()> {
+    use ripple_engine::remote::{HeadlessHost, Server};
+    let device: Box<dyn Device> = if demo {
+        let mut sim = ripple_sim::Simulator::new();
+        sim.set_signal(0, ripple_sim::Signal::sine(1000.0, 1.0));
+        sim.set_signal(1, ripple_sim::Signal::square(1000.0, 1.0, 0.5));
+        Box::new(sim)
+    } else {
+        Box::new(open()?)
+    };
+    let host = HeadlessHost::start(device, ripple_engine::Settings::default())
+        .map_err(|e| anyhow::anyhow!("starting the engine: {e}"))?;
+    let server = Server::start(host, port).context("starting the server")?;
+    println!("listening on {}", server.addr());
+    std::io::stdout().flush()?;
+    // Serve until the process is stopped (Ctrl+C).
+    let _server = server;
+    loop {
+        std::thread::park();
     }
 }
 

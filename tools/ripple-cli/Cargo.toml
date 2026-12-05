@@ -15,5 +15,7 @@ anyhow = "=1.0.105"
 clap = { version = "=4.6.10", features = ["derive"] }
 hantek-usb = { path = "../../crates/hantek-usb" }
 ripple-core = { path = "../../crates/ripple-core" }
+ripple-engine = { path = "../../crates/ripple-engine" }
+ripple-sim = { path = "../../crates/ripple-sim" }
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
