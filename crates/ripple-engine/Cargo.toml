@@ -1,0 +1,13 @@
+[package]
+name = "ripple-engine"
+description = "Acquisition and processing threads, trigger modes, history: everything between a Device and a UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

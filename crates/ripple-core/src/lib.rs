@@ -1,3 +1,18 @@
-//! Shared types, the `Device` trait, the trigger engine and the history buffer. Must not depend on USB, Slint or wgpu.
+//! Shared types for Ripple: Hantek 6022BE hardware model, calibration, the
+//! `Device` trait, the lock-free sample stream, the software edge trigger and
+//! the binary frame format sent to the UI.
 //!
-//! Placeholder (M0). See `docs/ARCHITECTURE.md`.
+//! This crate must not depend on USB, UI or GPU crates (see
+//! `docs/ARCHITECTURE.md`).
+
+pub mod calibration;
+pub mod device;
+pub mod frame;
+pub mod hw;
+pub mod stream;
+pub mod trigger;
+pub mod units;
+
+pub use calibration::{Calibration, ChannelCalibration, GainCalibration, VoltLut};
+pub use device::{Device, DeviceError, DeviceInfo, DeviceKind};
+pub use hw::{CalOutput, ChannelCount, Coupling, DeviceConfig, Gain, SampleRate};
