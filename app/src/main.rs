@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod automation;
 mod commands;
 mod paths;
 mod setups;
@@ -53,6 +54,9 @@ fn main() {
             commands::connect_hardware,
             commands::save_svg,
             commands::save_report,
+            commands::get_automation,
+            commands::set_remote,
+            commands::set_actions,
             commands::list_setups,
             commands::save_setup,
             commands::load_setup,

@@ -13,6 +13,9 @@ import {
   REF_SLOTS,
   SectionKind,
   SPECTRUM_DB,
+  type ActionsConfig,
+  type AppEvent,
+  type AutomationState,
   type Badge,
   type BodePoint,
   type BodeRequest,
@@ -24,6 +27,7 @@ import {
   type ExportFormat,
   type MeasureChannel,
   type MeasurementValue,
+  type RemoteConfig,
   type RunAction,
   type RunState,
   type Settings,
@@ -165,6 +169,17 @@ export class MockBackend implements Backend {
   private writer = new FrameWriter(256 * 1024);
   private onFrame: ((b: ArrayBuffer) => void) | null = null;
   private onStatus: ((s: Status) => void) | null = null;
+  private onEvent: ((e: AppEvent) => void) | null = null;
+  private automation: AutomationState = {
+    remote: { enabled: false, port: 5025 },
+    actions: { enabled: false, on: "trigger", save: true, beep: false, runCommand: false, command: "", minInterval: 2 },
+    listening: null,
+    clients: 0,
+    remoteError: null,
+    fired: 0,
+    lastError: null,
+  };
+  private actionAt = -Infinity;
 
   private state: RunState = "running";
   private rec: Rec | null = null;
@@ -232,9 +247,10 @@ export class MockBackend implements Backend {
     return 1000 + performance.now() / 1000;
   }
 
-  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void): Promise<void> {
+  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void, onEvent?: (e: AppEvent) => void): Promise<void> {
     this.onFrame = onFrame;
     this.onStatus = onStatus;
+    this.onEvent = onEvent ?? null;
     this.schedule();
   }
 
@@ -330,6 +346,7 @@ export class MockBackend implements Backend {
     this.nextFrameAt = now + Math.max(1 / 60, roll ? 1 / 30 : dur * 1.05);
     if (!rec) return;
     rec.seq = ++this.recSeq;
+    if (rec.triggered) this.triggerAction(now);
     this.rec = rec;
     this.history.push(rec);
     if (this.history.length > HISTORY_MAX) this.history.shift();
@@ -1252,6 +1269,31 @@ export class MockBackend implements Backend {
   }
 
   // ---- v2 commands ----
+
+  /** The demo runs trigger actions, but only beeps: nothing is saved or run. */
+  private triggerAction(now: number): void {
+    const a = this.automation.actions;
+    if (!a.enabled || a.on !== "trigger" || now - this.actionAt < a.minInterval) return;
+    this.actionAt = now;
+    this.automation.fired++;
+    this.onEvent?.({ kind: "action", event: "trigger", beep: a.beep, saved: null, command: false, error: null });
+  }
+
+  async getAutomation(): Promise<AutomationState> {
+    return structuredClone(this.automation);
+  }
+
+  async setRemote(remote: RemoteConfig): Promise<AutomationState> {
+    this.automation.remote = { ...remote };
+    this.automation.remoteError = remote.enabled ? "Remote control needs the desktop app; the browser demo cannot listen on a port." : null;
+    return this.getAutomation();
+  }
+
+  async setActions(actions: ActionsConfig): Promise<AutomationState> {
+    this.automation.actions = { ...actions, minInterval: Math.max(0.5, Number.isFinite(actions.minInterval) ? actions.minInterval : 2), command: actions.command.trim() };
+    this.automation.lastError = null;
+    return this.getAutomation();
+  }
 
   async saveReport(html: string, path: string | null): Promise<string> {
     const name = path?.split(/[\\/]/).pop() ?? `ripple_report_${stamp()}.html`;
