@@ -5,8 +5,8 @@ import type { MeasureKind, MeasureUnit, Settings, Status } from "./types";
 export function defaultSettings(): Settings {
   return {
     channels: [
-      { enabled: true, voltsPerDiv: 0.5, offset: 1.0, coupling: "dc", probe: 1, invert: false },
-      { enabled: true, voltsPerDiv: 0.5, offset: -1.8, coupling: "dc", probe: 1, invert: false },
+      { enabled: true, voltsPerDiv: 1, offset: 2, coupling: "dc", probe: 1, invert: false },
+      { enabled: true, voltsPerDiv: 1, offset: -2, coupling: "dc", probe: 1, invert: false },
     ],
     timebase: { secPerDiv: 200e-6, delay: 0 },
     trigger: { mode: "auto", source: 0, edge: "rising", level: 0, hysteresis: 0.02, position: 0.5 },
@@ -75,21 +75,35 @@ export const MEASURE_INFO: Record<MeasureKind, { label: string; unit: MeasureUni
   delay: { label: "Delay", unit: "s", title: "Delay vs other channel" },
 };
 
-/** Hardware ranges of the 6022BE: gain -> full-scale ± volts at the BNC. */
-export const HW_GAINS: readonly [number, number][] = [
-  [10, 0.5],
-  [5, 1],
-  [2, 2.5],
-  [1, 5],
-];
+/** Hardware gains of the 6022BE, most sensitive first. */
+export const HW_GAIN_STEPS: readonly number[] = [10, 5, 2, 1];
 
-/** Most sensitive gain whose range covers ±4 div (docs/IPC.md); digital zoom if the screen shows well under the range. */
-export function pickGain(voltsPerDiv: number, probe: number): { gain: number; range: number; digitalZoom: boolean } {
+/** ADC full scale at the BNC for a gain: ±5.12 V / gain. */
+export function fullScale(gain: number): number {
+  return 5.12 / gain;
+}
+
+/** Fraction of full scale the engine treats as the usable ±4 div range. */
+export const USABLE_FRACTION = 0.78;
+
+/**
+ * Digital zoom factor of a V/div on a hardware gain:
+ * (full scale × 0.78) / (4 × V/div at the input). 1 = native range; > 1 = zoomed.
+ */
+export function zoomFactor(gain: number, voltsPerDiv: number, probe: number): number {
+  return (fullScale(gain) * USABLE_FRACTION) / ((4 * voltsPerDiv) / probe);
+}
+
+/** Most sensitive gain whose usable range covers ±4 div (docs/IPC.md); digital zoom when it covers more than that. */
+export function pickGain(voltsPerDiv: number, probe: number): { gain: number; range: number; digitalZoom: boolean; factor: number } {
   const need = (4 * voltsPerDiv) / probe;
-  for (const [gain, range] of HW_GAINS) {
-    if (range >= need * 0.999) return { gain, range, digitalZoom: need < range * 0.8 * 0.999 };
+  for (const gain of HW_GAIN_STEPS) {
+    if (fullScale(gain) * USABLE_FRACTION >= need * 0.99) {
+      const factor = zoomFactor(gain, voltsPerDiv, probe);
+      return { gain, range: fullScale(gain), digitalZoom: factor > 1.05, factor };
+    }
   }
-  return { gain: 1, range: 5, digitalZoom: false };
+  return { gain: 1, range: fullScale(1), digitalZoom: false, factor: zoomFactor(1, voltsPerDiv, probe) };
 }
 
 export const SAMPLE_RATES: readonly number[] = [

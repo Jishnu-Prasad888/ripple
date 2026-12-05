@@ -620,8 +620,8 @@ export class MockBackend implements Backend {
 
   async autoset(): Promise<Settings> {
     const s = cloneSettings(this.settings);
-    s.channels[0] = { ...s.channels[0], enabled: true, voltsPerDiv: 0.5, offset: 1.0, coupling: "dc" };
-    s.channels[1] = { ...s.channels[1], enabled: true, voltsPerDiv: 0.5, offset: -1.8, coupling: "dc" };
+    s.channels[0] = { ...s.channels[0], enabled: true, voltsPerDiv: 1, offset: 2, coupling: "dc" };
+    s.channels[1] = { ...s.channels[1], enabled: true, voltsPerDiv: 1, offset: -2, coupling: "dc" };
     s.timebase = { secPerDiv: 200e-6, delay: 0 };
     s.trigger = { ...s.trigger, mode: "auto", source: 0, edge: "rising", level: 0, position: 0.5 };
     await sleep(120);

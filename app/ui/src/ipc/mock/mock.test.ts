@@ -61,6 +61,10 @@ describe("mock settings", () => {
     expect(pickGain(0.1, 1)).toMatchObject({ gain: 10, digitalZoom: false });
     expect(pickGain(0.05, 1)).toMatchObject({ gain: 10, digitalZoom: true });
     expect(pickGain(1, 10)).toMatchObject({ gain: 10, digitalZoom: false });
+    expect(pickGain(0.5, 1)).toMatchObject({ gain: 2, digitalZoom: false });
+    expect(pickGain(0.2, 1).factor).toBeCloseTo(0.998, 2);
+    const d = defaultSettings();
+    expect(d.channels.map((c) => pickGain(c.voltsPerDiv, c.probe).digitalZoom)).toEqual([false, false]);
   });
 });
 
