@@ -23,11 +23,11 @@ name = "ripple-dsp"
 version = "0.0.1"
 
 [[package]]
-name = "ripple-file"
+name = "ripple-engine"
 version = "0.0.1"
 
 [[package]]
-name = "ripple-render"
+name = "ripple-file"
 version = "0.0.1"
 
 [[package]]

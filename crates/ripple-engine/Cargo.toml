@@ -1,6 +1,6 @@
 [package]
-name = "ripple-render"
-description = "wgpu waveform renderer"
+name = "ripple-engine"
+description = "Acquisition and processing threads, trigger modes, history: everything between a Device and a UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

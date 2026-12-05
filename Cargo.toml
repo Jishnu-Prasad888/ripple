@@ -4,7 +4,7 @@ members = [
     "crates/hantek-usb",
     "crates/ripple-core",
     "crates/ripple-dsp",
-    "crates/ripple-render",
+    "crates/ripple-engine",
     "crates/ripple-file",
     "crates/ripple-sim",
     "app",
