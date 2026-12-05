@@ -52,6 +52,7 @@ fn main() {
             commands::connect_demo,
             commands::connect_hardware,
             commands::save_svg,
+            commands::save_report,
             commands::list_setups,
             commands::save_setup,
             commands::load_setup,

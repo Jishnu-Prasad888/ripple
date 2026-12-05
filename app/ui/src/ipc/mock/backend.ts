@@ -1065,6 +1065,7 @@ export class MockBackend implements Backend {
   async exportCapture(path: string, format: ExportFormat): Promise<void> {
     const rec = this.rec;
     if (!rec) throw new Error("nothing to export yet");
+    if (format === "sr") throw new Error("sigrok .sr export needs the desktop app");
     const n = Math.min(100_000, Math.round((rec.tEnd - rec.tBegin) * rec.rate));
     const k0 = Math.ceil((rec.tTrig + rec.tBegin) * rec.rate);
     const ch = [0, 1].map((c) => {
@@ -1087,6 +1088,22 @@ export class MockBackend implements Backend {
       pre.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, h.length & 0xff, h.length >> 8]);
       for (let i = 0; i < h.length; i++) pre[10 + i] = h.charCodeAt(i);
       blob = new Blob([pre, ch[0], ch[1]], { type: "application/octet-stream" });
+    } else if (format === "vcd") {
+      // Analog channels only, 1 ps timescale, changes only.
+      const out = ["$version Ripple demo $end", "$timescale 1ps $end", "$scope module ripple $end", "$var real 64 ! CH1 $end", '$var real 64 " CH2 $end', "$upscope $end", "$enddefinitions $end"];
+      const last = [NaN, NaN];
+      for (let i = 0; i < n; i++) {
+        const lines: string[] = [];
+        for (const c of [0, 1] as const) {
+          const v = Math.round(ch[c][i]! * 1000) / 1000;
+          if (v !== last[c]) {
+            last[c] = v;
+            lines.push(`r${v} ${c === 0 ? "!" : '"'}`);
+          }
+        }
+        if (lines.length) out.push(`#${Math.round((i / rec.rate) * 1e12)}`, ...lines);
+      }
+      blob = new Blob([out.join("\n") + "\n"], { type: "text/plain" });
     } else {
       const data = new Int16Array(n * 2);
       for (let i = 0; i < n; i++) {
@@ -1235,6 +1252,12 @@ export class MockBackend implements Backend {
   }
 
   // ---- v2 commands ----
+
+  async saveReport(html: string, path: string | null): Promise<string> {
+    const name = path?.split(/[\\/]/).pop() ?? `ripple_report_${stamp()}.html`;
+    downloadBlob(new Blob([html], { type: "text/html" }), name);
+    return path ?? `Downloads/${name}`;
+  }
 
   async saveSvg(svg: string, path: string | null): Promise<string> {
     const name = path?.split(/[\\/]/).pop() ?? `ripple_${stamp()}.svg`;
