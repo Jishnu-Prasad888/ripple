@@ -73,6 +73,9 @@ pub struct Renderer {
     writer: FrameWriter,
     min: [Vec<f32>; 5],
     max: [Vec<f32>; 5],
+    /// Zoom-window traces for CH1, CH2, MATH.
+    zmin: [Vec<f32>; 3],
+    zmax: [Vec<f32>; 3],
     volts: [Vec<f32>; 2],
     volts_ok: [bool; 2],
     math: Vec<f32>,
@@ -100,6 +103,8 @@ impl Renderer {
             writer: FrameWriter::new(),
             min: Default::default(),
             max: Default::default(),
+            zmin: Default::default(),
+            zmax: Default::default(),
             volts: Default::default(),
             volts_ok: [false; 2],
             math: Vec::new(),
@@ -346,6 +351,12 @@ impl Renderer {
             }
         }
 
+        // Zoom window: the same decimation over a narrower span, so far in
+        // it shows the real samples (interpolated per the display setting).
+        if settings.display.zoom.enabled {
+            self.render_zoom(rec, cal, settings, &view, columns);
+        }
+
         // References, drawn on the current time base.
         for slot in 0..2 {
             if let Some(r) = &self.references[slot] {
@@ -437,10 +448,112 @@ impl Renderer {
             }
         }
 
+        // INTEGRATE: decoders. For each enabled `settings.decoders[lane]`,
+        // run the ripple-dsp decoder over the record and write
+        // `SectionKind::Annotations` on channel `lane` ([t0, t1, code, value]
+        // per item, seconds from the trigger; `frame::Annotation::to_f32`);
+        // raise the `decode-error` badge when an error code appears.
+        // INTEGRATE: histogram. When `settings.analysis.histogram.enabled`,
+        // at the measure rate (`measure_now`), write `SectionKind::Histogram`
+        // for the visible part of the source over ±4 div of its scale.
+        // INTEGRATE: eye diagram. Fold the record on the recovered bit clock
+        // into a `SectionKind::Density` (w = columns, h = 256, t0 = -1 UI),
+        // reset in `reset_accumulators`, and report `Status.eye`.
+        // INTEGRATE: mask test. Build the envelope from reference
+        // `analysis.mask.reference` ± tolerances, write it as a Trace on
+        // `frame::channel::MASK`, count tested/failed for `Status.mask`
+        // (`mask-fail` badge) and let the processor stop on fail.
+        // INTEGRATE: ETS (`AcqMode::Ets`) interleaves records by trigger
+        // phase before rendering; the header's sample_rate then reports the
+        // effective rate, with the `ets` badge.
+
         if measure_now {
+            // INTEGRATE: new measurement kinds (power, overshoot, preshoot,
+            // thd, snr, sinad, enob) are computed in `measure` once
+            // ripple-dsp's MeasureKind has them; `power` needs both channels
+            // like phase/delay.
             self.measure(rec, cal, settings, &view);
         }
         (self.writer.finish(), info)
+    }
+
+    /// Add one `ZoomTrace` section per visible channel and math.
+    fn render_zoom(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+        columns: usize,
+    ) {
+        let z = settings.display.zoom;
+        let rate = 1.0 / view.dt;
+        // Samples in the zoom span (at least two, so there is a line).
+        let len = (view.len / z.factor.max(1.0)).max(2.0);
+        let start = view.trigger_index + z.center * rate - len / 2.0;
+        let t_start = (start - view.trigger_index + 0.5 * len / columns as f64) * view.dt;
+        let t_step = len / columns as f64 * view.dt;
+        let head = [t_start as f32, t_step as f32];
+        let vf = rec.valid_from;
+        let interp = settings.display.interpolation;
+        for buf in self.zmin.iter_mut().chain(self.zmax.iter_mut()) {
+            buf.resize(columns, f32::NAN);
+        }
+        for ch in 0..rec.channels {
+            if !settings.channels[ch].enabled {
+                continue;
+            }
+            if Self::needs_volts(settings, ch) {
+                self.ensure_volts(rec, cal, settings, ch);
+                decimate::trace_f32(
+                    &self.volts[ch][vf..],
+                    start - vf as f64,
+                    len,
+                    interp,
+                    &mut self.zmin[ch],
+                    &mut self.zmax[ch],
+                );
+            } else {
+                let lut = Self::lut(rec, cal, ch, &settings.channels[ch]);
+                decimate::trace_u8(
+                    &rec.data[ch][vf..],
+                    &lut,
+                    start - vf as f64,
+                    len,
+                    interp,
+                    &mut self.zmin[ch],
+                    &mut self.zmax[ch],
+                );
+            }
+            self.writer.section(
+                SectionKind::ZoomTrace,
+                ch as u8,
+                0,
+                &[&head, &self.zmin[ch], &self.zmax[ch]],
+            );
+        }
+        let m = settings.math;
+        let math_ok = m.enabled
+            && (m.a as usize) < rec.channels
+            && (m.b as usize) < rec.channels
+            && self.math.len() == rec.len()
+            && self.math.len() > vf;
+        if math_ok {
+            decimate::trace_f32(
+                &self.math[vf..],
+                start - vf as f64,
+                len,
+                interp,
+                &mut self.zmin[2],
+                &mut self.zmax[2],
+            );
+            self.writer.section(
+                SectionKind::ZoomTrace,
+                frame::channel::MATH,
+                0,
+                &[&head, &self.zmin[2], &self.zmax[2]],
+            );
+        }
     }
 
     fn measure(&mut self, rec: &Record, cal: &Calibration, settings: &Settings, view: &View) {
@@ -619,6 +732,90 @@ mod tests {
             .find(|m| m.kind == MeasureKind::Vpp && m.channel == 0)
             .unwrap();
         assert!((vpp.value.unwrap() - 4.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn zoom_window_shows_real_samples() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3; // 10 ms = 10 000 samples at 1 MS/s
+        s.display.columns = 1000;
+        s.math.enabled = true;
+        s.math.op = math::MathOp::Sub;
+        s.display.zoom.enabled = true;
+        s.display.zoom.factor = 1000.0; // 10 µs = 10 samples
+        s.display.zoom.center = 2e-6;
+        let n = 10_000 + 2 * MARGIN + 1;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, n);
+        let mut r = Renderer::new();
+        let cal = Calibration::default();
+        let (bytes, _) = r.render(&rec, &cal, &s, 0, false);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        let zooms: Vec<_> = sections
+            .iter()
+            .filter(|x| x.kind == SectionKind::ZoomTrace as u8)
+            .collect();
+        assert_eq!(
+            zooms.iter().map(|z| z.channel).collect::<Vec<_>>(),
+            [0, 1, frame::channel::MATH]
+        );
+        let z = zooms[0];
+        assert_eq!(z.values.len(), 2 + 2 * 1000);
+        let (t_start, t_step) = (f64::from(z.values[0]), f64::from(z.values[1]));
+        assert!((t_step - 1e-8).abs() < 1e-12, "{t_step}");
+        assert!(
+            (t_start - (2e-6 - 5e-6 + 0.5e-8)).abs() < 1e-10,
+            "{t_start}"
+        );
+        let (min, max) = z.values[2..].split_at(1000);
+        for i in (0..1000).step_by(37) {
+            let t = t_start + i as f64 * t_step;
+            let phase = (rec.trigger_index + t * 1e6) / 1e6;
+            let want = 2.0 * (2.0 * std::f64::consts::PI * 1000.0 * phase).sin();
+            // Zoomed far in: a plain (interpolated) line through the samples.
+            assert_eq!(min[i], max[i]);
+            assert!(
+                (f64::from(min[i]) - want).abs() < 0.06,
+                "{i}: {} vs {want}",
+                min[i]
+            );
+        }
+        // No allocation once warmed up.
+        let p = (r.zmin[0].as_ptr(), r.zmax[2].as_ptr());
+        let _ = r.render(&rec, &cal, &s, 0, false);
+        assert_eq!(p, (r.zmin[0].as_ptr(), r.zmax[2].as_ptr()));
+        // Off: no zoom sections.
+        s.display.zoom.enabled = false;
+        let (bytes, _) = r.render(&rec, &cal, &s, 0, false);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        assert!(
+            !sections
+                .iter()
+                .any(|x| x.kind == SectionKind::ZoomTrace as u8)
+        );
+    }
+
+    #[test]
+    fn zoom_factor_two_matches_main_trace_span() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3;
+        s.display.columns = 500;
+        s.display.zoom.enabled = true;
+        s.display.zoom.factor = 2.0;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let mut r = Renderer::new();
+        let (bytes, _) = r.render(&rec, &Calibration::default(), &s, 0, false);
+        let (h, sections) = frame::decode(bytes).unwrap();
+        let z = sections
+            .iter()
+            .find(|x| x.kind == SectionKind::ZoomTrace as u8 && x.channel == 0)
+            .unwrap();
+        assert!((f64::from(z.values[1]) - h.t_step / 2.0).abs() < 1e-12);
+        // The zoomed span covers the middle half of the screen.
+        assert!((f64::from(z.values[0]) - (h.t_start / 2.0)).abs() < 1e-8);
+        let (min, max) = z.values[2..].split_at(500);
+        let lo = min.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = max.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(lo < -1.9 && hi > 1.9, "{lo} {hi}");
     }
 
     #[test]
