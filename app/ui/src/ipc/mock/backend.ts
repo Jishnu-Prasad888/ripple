@@ -377,7 +377,7 @@ export class MockBackend implements Backend {
       w.section(SectionKind.Xy, 0, 0, [this.xy.subarray(0, 2 * n)]);
     }
 
-    if (s.display.fft.enabled) this.writeSpectrum(w, cols, tStep);
+    if (s.display.fft.enabled) this.writeSpectrum(w, rec, cols, tStep);
 
     this.computeMeasurements(cols, tStep);
 
@@ -452,30 +452,30 @@ export class MockBackend implements Backend {
     }
   }
 
-  private writeSpectrum(w: FrameWriter, cols: number, colDt: number): void {
+  private writeSpectrum(w: FrameWriter, rec: Rec, cols: number, colDt: number): void {
     const f = this.settings.display.fft;
     const key = JSON.stringify([f, this.settings.timebase, this.settings.channels]);
     const avg = key === this.fftKey ? f.averages : 1;
     this.fftKey = key;
-    let srcBuf: Float32Array;
-    let n: number;
-    let dt: number;
+    let fdt: number;
     if (f.source === 2) {
-      srcBuf = this.mathV;
-      n = cols;
-      dt = colDt;
+      // Resample the math trace onto the FFT length (zero-order hold).
+      const n = cols;
+      for (let i = 0; i < FFT_N; i++) {
+        const v = this.mathV[Math.min(n - 1, Math.floor((i * n) / FFT_N))] as number;
+        this.fftIn[i] = Number.isNaN(v) ? 0 : v;
+      }
+      fdt = (colDt * n) / FFT_N;
     } else {
-      srcBuf = this.meas[f.source];
-      n = this.measN;
-      dt = this.measDt;
+      // Like an engine FFT over a deeper record: 8 screens, decimated to FFT_N points.
+      const ch = f.source;
+      const cs = rec.channels[ch];
+      const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+      const span = 8 * colDt * cols;
+      fdt = Math.max(1 / rec.rate, span / FFT_N);
+      const t0 = rec.tTrig + rec.tBegin;
+      for (let i = 0; i < FFT_N; i++) this.fftIn[i] = this.model.sample(ch, Math.round((t0 + i * fdt) * rec.rate), rec.rate, cs, range);
     }
-    if (n < 16) return;
-    // Resample the source onto the FFT length (zero-order hold).
-    for (let i = 0; i < FFT_N; i++) {
-      const v = srcBuf[Math.min(n - 1, Math.floor((i * n) / FFT_N))] as number;
-      this.fftIn[i] = Number.isNaN(v) ? 0 : v;
-    }
-    const fdt = (dt * n) / FFT_N;
     this.fft.run(this.fftIn, f.window, this.fftOut, avg);
     const db = f.scale === "db";
     if (db) for (let i = 0; i < this.fftOut.length; i++) this.fftOut[i] = 20 * Math.log10(Math.max(1e-7, this.fftOut[i] as number));

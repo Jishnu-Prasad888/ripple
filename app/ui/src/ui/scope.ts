@@ -203,7 +203,7 @@ export class ScopeView {
     set("recv", s.frameFps.toFixed(0));
     set("proc", `${st.perf.processingMs.toFixed(2)} ms`);
     set("fill", `${(st.perf.bufferFill * 100).toFixed(1)} %`);
-    set("lost", `${st.perf.lostBlocks} (${formatCount(st.perf.lostBytes)}B)`);
+    set("lost", `${st.perf.lostBlocks} (${formatCount(st.perf.lostBytes)} B)`);
     set("size", this.app.frame ? `${(this.app.frame.byteLength / 1024).toFixed(1)} KiB` : "—");
     set("backend", this.app.backend.kind === "mock" ? "mock (browser)" : "Tauri");
     this.perfRows.lost?.classList.toggle("bad", st.perf.lostBlocks > 0);

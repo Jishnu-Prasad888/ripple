@@ -114,7 +114,8 @@ export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: numbe
       return kind === "vmean" ? s / n : Math.sqrt(s2 / n);
     }
   }
-  if (amp < 1e-6) return null;
+  // Timing needs a real signal, not noise around a DC level.
+  if (amp < 0.04) return null;
   crossings(x, n, L.mid, hyst, true, rise);
   crossings(x, n, L.mid, hyst, false, fall);
   const period = rise.length >= 2 ? (((rise[rise.length - 1] as number) - (rise[0] as number)) / (rise.length - 1)) * dt : null;
@@ -133,7 +134,8 @@ export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: numbe
       const pw = (f - r) * dt;
       if (kind === "pwidth") return pw;
       if (kind === "nwidth") return period - pw;
-      return (pw / period) * 100;
+      const duty = (pw / period) * 100;
+      return duty >= 0 && duty <= 100 ? duty : null;
     }
     case "rise":
       return edgeTime(x, n, L.base + 0.1 * (L.top - L.base), L.base + 0.9 * (L.top - L.base), true, dt);

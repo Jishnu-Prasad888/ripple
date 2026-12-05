@@ -138,3 +138,9 @@ export function formatCount(n: number): string {
 export function formatRate(hz: number): string {
   return formatSI(hz, "S/s", { sig: 3, trim: true });
 }
+
+/** Record length: "30 kpts", "800 pts". */
+export function formatPoints(n: number): string {
+  const c = formatCount(n);
+  return c.includes(" ") ? `${c}pts` : `${c} pts`;
+}

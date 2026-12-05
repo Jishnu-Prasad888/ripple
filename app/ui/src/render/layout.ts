@@ -24,7 +24,7 @@ export interface Layout {
 
 export const DIV_X = 10;
 export const DIV_Y = 8;
-export const FFT_DIV_Y = 5;
+export const FFT_DIV_Y = 6;
 
 /** Gutters around the plot, in CSS pixels: markers left/right, readouts top/bottom. */
 export const GUTTER = { left: 24, right: 24, top: 22, bottom: 32 };

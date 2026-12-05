@@ -1,0 +1,204 @@
+// Top status bar: run state, transport buttons, acquisition facts, badges, source.
+
+import type { Badge, RunState } from "../ipc/types";
+import type { App } from "../state/app";
+import { formatPoints, formatRate, formatSI } from "../util/si";
+import type { Action } from "./actions";
+import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
+
+const STATE_TEXT: Record<RunState, string> = {
+  stopped: "Stopped",
+  running: "Running",
+  waiting: "Waiting",
+  triggered: "Triggered",
+  auto: "Auto",
+  roll: "Roll",
+  paused: "Paused",
+  "single-armed": "Armed",
+  disconnected: "Disconnected",
+};
+
+const STATE_TONE: Record<RunState, string> = {
+  stopped: "stop",
+  running: "run",
+  waiting: "warn",
+  triggered: "run",
+  auto: "run",
+  roll: "run",
+  paused: "paused",
+  "single-armed": "warn",
+  disconnected: "stop",
+};
+
+export class StatusBar {
+  readonly el: HTMLElement;
+  private state: HTMLElement;
+  private stateText: HTMLElement;
+  private runBtn: HTMLButtonElement;
+  private pauseBtn: HTMLButtonElement;
+  private rate: HTMLElement;
+  private record: HTMLElement;
+  private trig: HTMLElement;
+  private history: HTMLElement;
+  private badges: HTMLElement;
+  private source: HTMLElement;
+  private sourceDot: HTMLElement;
+  private sourceText: HTMLElement;
+  private fileChip: HTMLElement;
+  private badgeKey = "";
+
+  constructor(
+    private app: App,
+    act: (id: string) => Action | undefined,
+  ) {
+    const run = (id: string) => () => act(id)?.run();
+    const btn = (id: string, label: string, ic: string, extra = "") => {
+      const a = act(id);
+      const keys = a?.keys?.join(" / ");
+      return h(
+        "button",
+        { class: `sb-btn ${extra}`, type: "button", title: keys ? `${label} (${keys})` : label, "aria-label": label, onclick: run(id) },
+        icon(ic, 15),
+      );
+    };
+    this.stateText = h("span", { class: "sb-state-text" }, "—");
+    this.state = h("div", { class: "sb-state", role: "status", "aria-live": "polite" }, h("span", { class: "sb-led" }), this.stateText);
+    this.runBtn = h("button", { class: "sb-btn sb-run", type: "button", title: "Run / stop (R)", onclick: run("run-stop") }, icon(ICONS.play, 15), h("span", {}, "Run"));
+    this.pauseBtn = h("button", { class: "sb-btn", type: "button", title: "Pause (Space)", "aria-label": "Pause", onclick: run("pause") }, icon(ICONS.pause, 15));
+    const single = h("button", { class: "sb-btn sb-text", type: "button", title: "Single acquisition", onclick: run("single") }, "Single");
+    const auto = h("button", { class: "sb-btn sb-text", type: "button", title: "Auto-set (A)", onclick: run("autoset") }, "Auto-set");
+
+    const fact = (label: string) => {
+      const v = h("span", { class: "sb-v" }, "—");
+      return [h("div", { class: "sb-fact" }, h("span", { class: "sb-k" }, label), v), v] as const;
+    };
+    const [rateEl, rate] = fact("Rate");
+    const [recEl, record] = fact("Record");
+    const [trigEl, trig] = fact("Trigger");
+    this.rate = rate;
+    this.record = record;
+    this.trig = trig;
+    this.history = h("div", { class: "sb-history", hidden: true }, icon(ICONS.history, 14), h("span", { class: "sb-v" }));
+    this.badges = h("div", { class: "sb-badges", "aria-live": "polite" });
+    this.fileChip = h("div", { class: "sb-file", hidden: true, title: "Replaying a saved capture, not live data" }, icon(ICONS.file, 13), h("span", {}, "File"));
+    this.sourceDot = h("span", { class: "sb-dot" });
+    this.sourceText = h("span", { class: "sb-source-text" });
+    this.source = h("div", { class: "sb-source" }, this.sourceDot, this.sourceText);
+
+    this.el = h(
+      "header",
+      { class: "statusbar" },
+      h("div", { class: "sb-brand", "aria-label": "Ripple" }, brandMark(), h("span", {}, "Ripple")),
+      this.state,
+      h("div", { class: "sb-transport" }, this.runBtn, single, this.pauseBtn, auto),
+      h("div", { class: "sb-facts" }, rateEl, recEl, trigEl, this.history),
+      this.badges,
+      h("div", { class: "sb-spacer" }),
+      this.fileChip,
+      this.source,
+      h(
+        "div",
+        { class: "sb-tools" },
+        btn("screenshot", "Screenshot", ICONS.camera),
+        btn("save", "Save capture", ICONS.save),
+        btn("open", "Open capture", ICONS.open),
+        h("button", { class: "sb-btn sb-palette", type: "button", title: "Command palette (Ctrl+K)", onclick: run("palette") }, icon(ICONS.search, 14), h("kbd", {}, "Ctrl K")),
+        btn("panel", "Control panel", ICONS.panel),
+      ),
+    );
+    app.on((c) => {
+      if (c === "status" || c === "settings") this.update();
+    });
+    this.update();
+  }
+
+  private update(): void {
+    const st = this.app.status;
+    const s = this.app.settings;
+    setText(this.stateText, STATE_TEXT[st.state]);
+    setAttr(this.state, "data-tone", STATE_TONE[st.state]);
+    const live = !(st.state === "stopped" || st.state === "paused" || st.state === "disconnected");
+    toggleClass(this.runBtn, "is-live", live);
+    const label = this.runBtn.querySelector("span");
+    if (label) setText(label, live ? "Stop" : "Run");
+    const svg = this.runBtn.querySelector("path");
+    if (svg) setAttr(svg, "d", live ? ICONS.stop : ICONS.play);
+    toggleClass(this.pauseBtn, "is-on", st.state === "paused");
+    setText(this.rate, st.sampleRate ? formatRate(st.sampleRate) : "—");
+    setText(this.record, st.recordLength ? `${formatPoints(st.recordLength)}` : "—");
+    const t = s.trigger;
+    setText(this.trig, `CH${t.source + 1} ${t.edge === "rising" ? "↑" : "↓"} ${formatSI(t.level, "V", { sig: 3 })} · ${t.mode === "auto" ? "Auto" : t.mode === "normal" ? "Normal" : "Single"}`);
+
+    const hi = st.history.index;
+    this.history.hidden = !(st.state === "paused" && st.history.count > 0);
+    const hv = this.history.querySelector(".sb-v");
+    if (hv) setText(hv, hi === null ? `${st.history.count} in history` : `${hi + 1} / ${st.history.count}`);
+    this.history.title = "Step through history with ← and → while paused";
+
+    // Badges: rebuild only when the set changes.
+    const extra: Badge[] = [];
+    if (st.perf.lostBlocks > 0 && !st.messages.some((m) => m.code === "lost-samples"))
+      extra.push({ level: "error", code: "lost-samples", text: `${st.perf.lostBlocks} blocks lost` });
+    const all = [...st.messages.filter((m) => m.code !== "file-replay"), ...extra];
+    const key = all.map((b) => `${b.level}:${b.code}:${b.text}`).join("|");
+    if (key !== this.badgeKey) {
+      this.badgeKey = key;
+      this.badges.replaceChildren(...all.map((b) => h("span", { class: `badge badge-${b.level}`, title: b.text }, badgeLabel(b))));
+    }
+
+    const src = st.source;
+    this.fileChip.hidden = src.kind !== "file";
+    if (src.kind === "file") this.fileChip.title = `Replaying ${src.file ?? src.name}. Close it from the command palette to go back to live.`;
+    toggleClass(this.sourceDot, "ok", src.connected);
+    const parts = [src.kind === "simulator" ? "Demo" : src.name];
+    if (src.kind === "hantek" && src.serial) parts.push(src.serial);
+    if (src.firmware && src.kind === "hantek") parts.push(`fw ${src.firmware}`);
+    if (src.kind === "file") parts[0] = src.name;
+    if (!src.connected && src.kind !== "file") parts.push("not connected");
+    setText(this.sourceText, parts.join(" · "));
+    this.source.title = [src.name, src.serial && `Serial ${src.serial}`, src.firmware && `Firmware ${src.firmware}`, st.calibrated ? "Calibrated" : "Not calibrated"].filter(Boolean).join("\n");
+  }
+}
+
+function badgeLabel(b: Badge): string {
+  switch (b.code) {
+    case "clip-ch1":
+      return "CH1 clipping";
+    case "clip-ch2":
+      return "CH2 clipping";
+    case "zoom-ch1":
+      return "CH1 digital zoom";
+    case "zoom-ch2":
+      return "CH2 digital zoom";
+    case "lost-samples":
+      return "Lost samples";
+    case "disconnected":
+      return "Disconnected";
+    case "no-device":
+      return "No scope found";
+    case "uncalibrated":
+      return "Uncalibrated";
+    case "rate-limited":
+      return "Rate capped";
+    default:
+      return b.text.length > 28 ? `${b.text.slice(0, 27)}…` : b.text;
+  }
+}
+
+function brandMark(): SVGSVGElement {
+  // One period of a damped ripple.
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 16");
+  svg.setAttribute("width", "20");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", "M1 8 C3 1, 5 1, 7 8 S11 14, 13 8 S16 4, 18 8 S21 10, 23 8");
+  p.setAttribute("fill", "none");
+  p.setAttribute("stroke", "currentColor");
+  p.setAttribute("stroke-width", "2");
+  p.setAttribute("stroke-linecap", "round");
+  svg.append(p);
+  return svg;
+}

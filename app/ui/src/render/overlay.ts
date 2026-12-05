@@ -566,22 +566,26 @@ export class Overlay {
     x += this.chip(x, ty, color, `FFT ${src}`, f.scale === "db" ? `${FFT_DB_PER_DIV} dB/div` : `${formatScale(sp.linTop / FFT_DIV_Y, "V")}/div`, tags, "left", false, "", f.source) + 6 * d;
     this.chip(x, ty, null, "Span", sp.valid ? formatScale(span, "Hz") : "—", [[`${formatScale(span / DIV_X, "Hz")}/div`, this.p.textFaint]], "left", false, "", 0);
 
-    ctx.font = this.font(10, true, 400);
-    ctx.fillStyle = this.p.textFaint;
-    // Vertical labels.
-    ctx.textAlign = "left";
-    for (let j = 0; j <= FFT_DIV_Y; j++) {
+    // Axis labels on small screen-coloured plates so the spectrum never hides them.
+    const plate = (text: string, x: number, y: number, align: "left" | "center") => {
+      ctx.font = this.font(10, true, 400);
+      const w = ctx.measureText(text).width + 6 * d;
+      const bx = align === "center" ? x - w / 2 : x;
+      ctx.fillStyle = rgbCss(this.p.screen, 0.8);
+      ctx.fillRect(bx, y - 6.5 * d, w, 13 * d);
+      ctx.fillStyle = this.p.textDim;
+      ctx.textAlign = "left";
+      ctx.fillText(text, bx + 3 * d, y + 0.5 * d);
+    };
+    for (let j = 0; j < FFT_DIV_Y; j++) {
       const y = r.y + (r.h * j) / FFT_DIV_Y;
-      const val = f.scale === "db" ? `${FFT_DB_TOP - j * FFT_DB_PER_DIV}` : formatScale(sp.linTop * (1 - j / FFT_DIV_Y), "V");
-      if (j === FFT_DIV_Y) continue;
-      ctx.fillText(j === 0 && f.scale === "db" ? `${val} dBV` : val, r.x + 5 * d, y + 9 * d);
+      const db = FFT_DB_TOP - j * FFT_DB_PER_DIV;
+      const val = f.scale === "db" ? `${db < 0 ? "−" : ""}${Math.abs(db)}${j === 0 ? " dBV" : ""}` : formatScale(sp.linTop * (1 - j / FFT_DIV_Y), "V");
+      plate(val, r.x + 3 * d, y + 9 * d, "left");
     }
-    // Frequency labels along the bottom.
     if (sp.valid) {
-      ctx.textAlign = "center";
       for (let i = 2; i < DIV_X; i += 2) {
-        const xx = r.x + (r.w * i) / DIV_X;
-        ctx.fillText(formatScale((sp.fMax * i) / DIV_X, "Hz"), xx, r.y + r.h - 8 * d);
+        plate(formatScale((sp.fMax * i) / DIV_X, "Hz"), r.x + (r.w * i) / DIV_X, r.y + r.h - 9 * d, "center");
       }
     }
     // Peak markers.
