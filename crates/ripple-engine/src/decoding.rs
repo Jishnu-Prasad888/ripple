@@ -23,10 +23,15 @@ pub enum DecoderSpec {
 }
 
 impl DecoderSpec {
-    /// Resolve `d` for `sample_rate_hz` with per-channel raw thresholds.
-    pub fn new(d: &DecoderSettings, sample_rate_hz: f64, threshold: [f32; 2]) -> DecoderSpec {
+    /// Resolve `d` for `sample_rate_hz` with per-channel raw thresholds;
+    /// `None` for a sigrok lane, which has no native decoder.
+    pub fn new(
+        d: &DecoderSettings,
+        sample_rate_hz: f64,
+        threshold: [f32; 2],
+    ) -> Option<DecoderSpec> {
         let ch = |c: u8| usize::from(c.min(1));
-        match d.kind {
+        Some(match d.kind {
             DecoderKind::Uart => {
                 let u = &d.uart;
                 DecoderSpec::Uart(UartConfig {
@@ -88,7 +93,8 @@ impl DecoderSpec {
                 invert: d.can.invert,
                 threshold: threshold[ch(d.can.channel)],
             }),
-        }
+            DecoderKind::Sigrok => return None,
+        })
     }
 
     pub fn build(&self) -> Box<dyn Decoder> {
@@ -174,7 +180,7 @@ mod tests {
     fn uart_spec_from_settings() {
         let mut d = DecoderSettings::default();
         d.uart.baud = 9600.0;
-        let DecoderSpec::Uart(c) = DecoderSpec::new(&d, 960_000.0, [100.0, 120.0]) else {
+        let Some(DecoderSpec::Uart(c)) = DecoderSpec::new(&d, 960_000.0, [100.0, 120.0]) else {
             panic!("uart");
         };
         assert!((c.samples_per_bit - 100.0).abs() < 1e-9);
@@ -189,14 +195,14 @@ mod tests {
         };
         d.can.channel = 1;
         d.can.bitrate = 250_000.0;
-        let DecoderSpec::Can(c) = DecoderSpec::new(&d, 10e6, [100.0, 120.0]) else {
+        let Some(DecoderSpec::Can(c)) = DecoderSpec::new(&d, 10e6, [100.0, 120.0]) else {
             panic!("can");
         };
         assert!((c.samples_per_bit - 40.0).abs() < 1e-9);
         assert_eq!((c.channel, c.threshold), (1, 120.0));
         assert!(d.uses_channel(1) && !d.uses_channel(0));
         d.kind = DecoderKind::Onewire;
-        let DecoderSpec::OneWire(o) = DecoderSpec::new(&d, 4e6, [100.0, 120.0]) else {
+        let Some(DecoderSpec::OneWire(o)) = DecoderSpec::new(&d, 4e6, [100.0, 120.0]) else {
             panic!("onewire");
         };
         assert!((o.samples_per_us - 4.0).abs() < 1e-9);
@@ -212,8 +218,10 @@ mod tests {
             DecoderKind::Can,
         ] {
             d.kind = k;
-            let _ = DecoderSpec::new(&d, 1e6, [128.0; 2]).build();
+            let _ = DecoderSpec::new(&d, 1e6, [128.0; 2]).unwrap().build();
         }
+        d.kind = DecoderKind::Sigrok;
+        assert!(DecoderSpec::new(&d, 1e6, [128.0; 2]).is_none());
     }
 
     #[test]

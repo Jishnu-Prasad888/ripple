@@ -973,6 +973,7 @@ impl Processor {
         } else {
             (self.settings.window_secs() * s.sample_rate) as u64
         };
+        s.record_seq = if self.have_view { self.view.seq } else { 0 };
         s.active_channels = cfg.channels.count() as u8;
         s.hardware_gain = [cfg.gain[0].factor(), cfg.gain[1].factor()];
         for ch in 0..2 {

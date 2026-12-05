@@ -91,6 +91,7 @@ interface Status {
   };
   sampleRate: number;             // Hz per channel
   recordLength: number;           // samples per channel
+  recordSeq: number;              // v3: changes whenever another record is shown
   activeChannels: 1 | 2;
   hardwareGain: [number, number]; // 1, 2, 5 or 10
   digitalZoom: [boolean, boolean];// V/div is not a native hardware range
@@ -283,7 +284,7 @@ thresholds). The **trigger point**, the moment placed at `position`, is:
 ```ts
 interface DecoderSettings {
   enabled: boolean;
-  kind: "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can";   // v3 adds the last five
+  kind: "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can" | "sigrok";   // v3 adds the last six
   threshold: [number | null, number | null];   // volts per channel; null = auto (midway between levels)
   format: "hex" | "dec" | "ascii" | "bin";     // frontend only
   uart: { channel: 0 | 1; baud: number; dataBits: 5 | 6 | 7 | 8 | 9; parity: "none" | "even" | "odd";
@@ -296,8 +297,23 @@ interface DecoderSettings {
   nec:     { channel: 0 | 1; activeLow: boolean };                // default true (IR receiver output)
   pwm:     { channel: 0 | 1; activeLow: boolean; servo: boolean }; // servo: frontend only
   can:     { channel: 0 | 1; bitrate: number; invert: boolean };   // 1 k..1 M b/s, default 500 k
+  sigrok:  { decoder: string;                          // sigrok decoder id, "" = none
+             channels: Record<string, 0 | 1>;          // decoder channel id → scope channel
+             options: Record<string, number | string>; // missing = the decoder's default
+             stack: string;                            // decoder stacked on the first, "" = none
+             stackOptions: Record<string, number | string>;
+             row: string };                            // frontend only: "<0|1>:<row id>" shown, "" = first
 }
 ```
+
+**sigrok lanes** (v3) run a decoder from libsigrokdecode, which Ripple
+loads with `dlopen` on first use (`libsigrokdecode.so.4`, 0.5 or 0.6;
+`RIPPLE_SRD_LIB` may name another path). A sigrok lane sends no
+`Annotations` section: the frontend asks for a decode of the record on
+screen with `sigrok_decode` whenever the lane's settings or
+`Status.recordSeq` change, one request at a time. Logic levels come from
+the lane's thresholds with 2 codes of hysteresis. A decode trigger on a
+sigrok lane never fires.
 
 The single-line protocols (v3) work from pulse widths or a bit clock:
 
@@ -402,6 +418,29 @@ New badge codes: `ets`, `mask-fail`, `logger`, `decode-error`.
 | `list_audio_outputs` | — | `string[]` | Sound-card outputs for the Bode plot; the first is the default |
 | `bode_start` | `{ startHz, stopHz, points, amplitude, device: string \| null }` | `void` | amplitude 0–1 of the sound card's full scale; progress in `Status.bode` |
 | `bode_stop` | — | `void` | |
+| `sigrok_status` | — | `SigrokStatus` | v3. Loads libsigrokdecode on the first call |
+| `sigrok_decode` | `{ lane: 0 \| 1 }` | `SigrokDecoded` | v3. The lane's sigrok decoder over the whole record on screen; at most 20 000 items |
+
+```ts
+interface SigrokStatus {
+  available: boolean; version: string | null;
+  error: string | null;                       // why not, with the install command
+  decoders: { id: string; name: string; longname: string; desc: string;
+              inputs: string[]; outputs: string[];          // "logic" = reads channels; others stack
+              channels: { id: string; name: string; desc: string }[];
+              optionalChannels: { id: string; name: string; desc: string }[];
+              options: { id: string; desc: string; default: number | string; values: (number | string)[] }[];
+              rows: { id: string; desc: string }[] }[];
+}
+interface SigrokDecoded {
+  seq: number;                                 // Status.recordSeq of the decoded record
+  rows: { decoder: 0 | 1; id: string; desc: string }[];   // 1 = the stacked decoder
+  items: { t0: number; t1: number; row: number; texts: string[]; error: boolean }[];  // seconds from the trigger, longest text first
+  truncated: boolean;
+}
+```
+
+`error` marks annotation classes whose id contains "err" or "warn".
 
 `CaptureInfo` gains `thumbnail: { min: number[]; max: number[] }[]`: one
 entry per channel in the file, 160 columns of raw ADC codes (0–255, 128 =

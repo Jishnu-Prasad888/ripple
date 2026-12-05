@@ -315,6 +315,103 @@ pub enum DecoderKind {
     Nec,
     Pwm,
     Can,
+    /// A sigrok decoder run by libsigrokdecode (v3); decoded on request.
+    Sigrok,
+}
+
+/// A sigrok option value: the decoder's default fixes its type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SigrokValue {
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+impl SigrokValue {
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            SigrokValue::Int(v) => Some(*v),
+            SigrokValue::Float(v) if v.is_finite() => Some(v.round() as i64),
+            SigrokValue::Str(s) => s.trim().parse().ok(),
+            SigrokValue::Float(_) => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            SigrokValue::Int(v) => Some(*v as f64),
+            SigrokValue::Float(v) => v.is_finite().then_some(*v),
+            SigrokValue::Str(s) => s.trim().parse().ok(),
+        }
+    }
+}
+
+impl std::fmt::Display for SigrokValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SigrokValue::Int(v) => write!(f, "{v}"),
+            SigrokValue::Float(v) => write!(f, "{v}"),
+            SigrokValue::Str(s) => f.write_str(s),
+        }
+    }
+}
+
+/// A lane running a sigrok decoder (v3).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SigrokSettings {
+    /// Decoder id, e.g. "uart"; empty = none chosen.
+    pub decoder: String,
+    /// Decoder channel id → scope channel (0 or 1). Unmapped optional
+    /// channels are left out.
+    pub channels: std::collections::BTreeMap<String, u8>,
+    /// Option id → value; missing options keep the decoder's default.
+    pub options: std::collections::BTreeMap<String, SigrokValue>,
+    /// A decoder stacked on the first (e.g. "eeprom24xx" on "i2c"); empty = none.
+    pub stack: String,
+    pub stack_options: std::collections::BTreeMap<String, SigrokValue>,
+    /// Annotation row the lane shows (frontend only); empty = the first.
+    pub row: String,
+}
+
+impl SigrokSettings {
+    const MAX_ENTRIES: usize = 64;
+    const MAX_TEXT: usize = 256;
+
+    fn normalize(&mut self) {
+        let text = |s: &mut String| {
+            if s.len() > Self::MAX_TEXT {
+                let mut n = Self::MAX_TEXT;
+                while !s.is_char_boundary(n) {
+                    n -= 1;
+                }
+                s.truncate(n);
+            }
+        };
+        text(&mut self.decoder);
+        text(&mut self.stack);
+        text(&mut self.row);
+        for c in self.channels.values_mut() {
+            *c = (*c).min(1);
+        }
+        while self.channels.len() > Self::MAX_ENTRIES {
+            self.channels.pop_last();
+        }
+        for m in [&mut self.options, &mut self.stack_options] {
+            while m.len() > Self::MAX_ENTRIES {
+                m.pop_last();
+            }
+            for v in m.values_mut() {
+                if let SigrokValue::Str(s) = v {
+                    text(s);
+                }
+                if matches!(v, SigrokValue::Float(f) if !f.is_finite()) {
+                    *v = SigrokValue::Float(0.0);
+                }
+            }
+        }
+    }
 }
 
 /// Single-line decoders that need only the input channel (1-Wire, WS2812).
@@ -423,7 +520,7 @@ pub struct SpiSettings {
     pub gap: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DecoderSettings {
     pub enabled: bool,
@@ -440,6 +537,7 @@ pub struct DecoderSettings {
     pub nec: NecSettings,
     pub pwm: PwmSettings,
     pub can: CanSettings,
+    pub sigrok: SigrokSettings,
 }
 
 impl DecoderSettings {
@@ -454,6 +552,7 @@ impl DecoderSettings {
             DecoderKind::Nec => self.nec.channel == ch,
             DecoderKind::Pwm => self.pwm.channel == ch,
             DecoderKind::Can => self.can.channel == ch,
+            DecoderKind::Sigrok => self.sigrok.channels.values().any(|&c| c == ch),
         }
     }
 }
@@ -759,6 +858,7 @@ impl Default for DecoderSettings {
             nec: NecSettings::default(),
             pwm: PwmSettings::default(),
             can: CanSettings::default(),
+            sigrok: SigrokSettings::default(),
         }
     }
 }
@@ -868,7 +968,7 @@ impl Default for Settings {
             acquisition: Acquisition::default(),
             display: Display::default(),
             math: MathSettings::default(),
-            decoders: [DecoderSettings::default(); 2],
+            decoders: std::array::from_fn(|_| DecoderSettings::default()),
             analysis: AnalysisSettings::default(),
             measurements: vec![
                 MeasurementSel {
@@ -963,6 +1063,7 @@ impl Settings {
             d.pwm.channel = d.pwm.channel.min(1);
             d.can.channel = d.can.channel.min(1);
             d.can.bitrate = finite_or(d.can.bitrate, 500_000.0).clamp(1_000.0, 1e6);
+            d.sigrok.normalize();
             let p = &mut d.spi;
             p.clk = p.clk.min(1);
             p.data = p.data.min(1);
@@ -1168,7 +1269,7 @@ mod tests {
         assert_eq!(s.trigger.kind, TriggerType::Edge);
         assert_eq!(s.trigger.reject, TriggerReject::Off);
         assert_eq!(s.trigger.pulse, PulseTrigger::default());
-        assert_eq!(s.decoders, [DecoderSettings::default(); 2]);
+        assert_eq!(s.decoders, Settings::default().decoders);
         assert_eq!(s.analysis, AnalysisSettings::default());
         assert_eq!(s.display.zoom, ZoomSettings::default());
         assert_eq!(s.acquisition.ets_factor, 10);
