@@ -57,6 +57,14 @@ Then `section_count` sections, each: `kind` u8, `channel` u8, `flags` u16,
 
 Channels: 0 = CH1, 1 = CH2, 2 = MATH, 3 + n = reference n.
 
+Notes:
+
+- Section values are final volts at the probe tip: the probe factor and
+  `invert` are already applied. The frontend only adds `offset` and divides by
+  `voltsPerDiv`; it never multiplies by the probe or flips the sign.
+- In ROLL frames (flag bit2) the screen scrolls right to left: column 0 is the
+  oldest data and the last column (`columns - 1`) is now.
+
 ## Status (backend → frontend)
 
 JSON objects on the status channel at about 10 Hz, plus immediately on any
@@ -166,7 +174,9 @@ interface ChannelSettings {
 
 The backend chooses the hardware gain for each channel from `voltsPerDiv /
 probe` (most sensitive gain whose range covers ±4 div) and reports it in
-`Status.hardwareGain` / `digitalZoom`. It turns CH2 off in hardware when
+`Status.hardwareGain` / `digitalZoom`. Full scale at a gain is ±5.12 V / gain
+at the BNC, of which 78 % is used for ±4 div; the frontend words a digital
+zoom as factor = (full scale × 0.78) / (4 × voltsPerDiv / probe). It turns CH2 off in hardware when
 disabled, which unlocks the single-channel rates (16, 24, 30 MS/s).
 
 ## Commands (frontend → backend)
@@ -188,7 +198,7 @@ rejected promise with a string message.
 | `close_capture` | — | `void` | Back to live (or demo) |
 | `export_capture` | `{ path: string, format: "csv" \| "npy" \| "wav" }` | `void` | Current record |
 | `list_captures` | — | `CaptureInfo[]` | Files in the captures directory |
-| `save_screenshot` | `{ pngBase64: string, copy: boolean }` | `string` | Saves to `~/Pictures/Ripple/ripple_<timestamp>.png` (or copies to clipboard); returns path or "clipboard" |
+| `save_screenshot` | `{ pngBase64: string, copy: boolean }` | `string` | `copy: false` saves to `~/Pictures/Ripple/ripple_<timestamp>.png` and returns the path. `copy: true` copies the image to the clipboard instead and returns the literal string `"clipboard"` |
 | `calibration_measure` | `{ step: "zero" \| "gain", channel: 0 \| 1 }` | `CalibrationResult` | Wizard steps; uses the scope's own calibration output for gain |
 | `calibration_commit` | `{ toEeprom: boolean }` | `void` | Save to config file (always) and optionally to EEPROM |
 | `calibration_reset` | — | `void` | Back to factory/EEPROM values |
