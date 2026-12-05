@@ -1,3 +1,7 @@
 /target
 *.bin
 !tests/data/*.bin
+/app/gen
+node_modules/
+/app/ui/dist
+/.claude/

@@ -182,11 +182,13 @@ impl Gain {
         Gain::best_for(4.0 * v_div_at_input)
     }
 
-    /// True if `v_div_at_input` is drawn without digital zoom, i.e. the
-    /// gain's full range is what fills ±4 divisions (within 10 %).
+    /// True if `v_div_at_input` is drawn without digital zoom: the ±4
+    /// divisions on screen use at least 70 % of this gain's ADC range, so
+    /// less than about half a bit of resolution is lost. With this rule the
+    /// usual 100 mV, 200 mV, 500 mV and 1 V/div settings land on the four
+    /// real gains (each at 78 % of range), while 20 and 50 mV/div are zoom.
     pub fn is_native_volts_per_div(self, v_div_at_input: f32) -> bool {
-        let span = 4.0 * v_div_at_input;
-        (span / self.full_scale() - 1.0).abs() < 0.1
+        4.0 * v_div_at_input >= 0.7 * self.full_scale()
     }
 }
 
@@ -352,6 +354,16 @@ mod tests {
         assert_eq!(Gain::for_volts_per_div(1.0), Gain::X1);
         assert_eq!(Gain::for_volts_per_div(0.1), Gain::X10);
         assert!(!Gain::X10.is_native_volts_per_div(0.02));
+        assert!(!Gain::X10.is_native_volts_per_div(0.05));
+        for (g, vdiv) in [
+            (Gain::X10, 0.1),
+            (Gain::X5, 0.2),
+            (Gain::X2, 0.5),
+            (Gain::X1, 1.0),
+        ] {
+            assert_eq!(Gain::for_volts_per_div(vdiv), g);
+            assert!(g.is_native_volts_per_div(vdiv), "{g:?} {vdiv}");
+        }
     }
 
     #[test]

@@ -1,0 +1,346 @@
+//! Tauri commands: the frontend's API, specified in `docs/IPC.md`.
+
+use crate::paths;
+use crate::state::{self, AppState, Channels, SourceMode, lock};
+use base64::Engine as _;
+use ripple_engine::{CalStep, CalibrationResult, RunAction, Settings, Status};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tauri::State;
+use tauri::ipc::{Channel, Response};
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+pub fn subscribe(state: State<'_, AppState>, frames: Channel<Response>, status: Channel<Status>) {
+    *lock(&state.channels) = Some(Channels { frames, status });
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings()
+}
+
+#[tauri::command]
+pub fn apply_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<Settings> {
+    let s = state.engine.apply_settings(settings).map_err(err)?;
+    state.store_settings(&s);
+    Ok(s)
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Run,
+    Stop,
+    Single,
+    TogglePause,
+}
+
+#[tauri::command]
+pub fn run_control(state: State<'_, AppState>, action: Action) -> CmdResult<()> {
+    let a = match action {
+        Action::Run => RunAction::Run,
+        Action::Stop => RunAction::Stop,
+        Action::Single => RunAction::Single,
+        Action::TogglePause => RunAction::TogglePause,
+    };
+    state.engine.run_control(a).map_err(err)
+}
+
+#[tauri::command]
+pub async fn autoset(state: State<'_, AppState>) -> CmdResult<Settings> {
+    let engine = state.engine.clone();
+    let mut s = tauri::async_runtime::spawn_blocking(move || engine.autoset())
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    // Keep UI-only fields the engine does not own.
+    let cur = state.settings();
+    s.display.columns = cur.display.columns;
+    s.theme = cur.theme;
+    state.store_settings(&s);
+    Ok(s)
+}
+
+#[tauri::command]
+pub fn history_step(state: State<'_, AppState>, delta: i32) -> CmdResult<()> {
+    state.engine.history_step(delta).map_err(err)
+}
+
+#[tauri::command]
+pub fn set_reference(
+    state: State<'_, AppState>,
+    slot: usize,
+    channel: Option<u8>,
+) -> CmdResult<()> {
+    state.engine.set_reference(slot, channel).map_err(err)
+}
+
+#[tauri::command]
+pub fn save_capture(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    note: String,
+    tags: Vec<String>,
+) -> CmdResult<String> {
+    let cap = state
+        .engine
+        .capture(&note, &tags)
+        .map_err(err)?
+        .ok_or_else(|| "nothing to save yet".to_string())?;
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let dir = paths::captures_dir();
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            dir.join(format!("ripple_{}.ripple", paths::stamp()))
+        }
+    };
+    ripple_file::save(&path, &cap).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub fn open_capture(state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    let cap = ripple_file::load(&path).map_err(err)?;
+    // Restore the view the capture was saved with, keeping this window's
+    // width and theme.
+    if let Some(mut s) = ripple_engine::engine::settings_from_capture(&cap) {
+        let cur = state.settings();
+        s.display.columns = cur.display.columns;
+        s.theme = cur.theme;
+        let s = state.engine.apply_settings(s).map_err(err)?;
+        state.store_settings(&s);
+    }
+    // Run replays the file through the pipeline like a live scope.
+    let replay = ripple_sim::FileReplay::open(
+        &path,
+        ripple_sim::ReplayOptions {
+            paced: true,
+            looping: true,
+        },
+    )
+    .map_err(err)?;
+    state::switch_to(
+        &state.engine,
+        Box::new(replay),
+        &state.serial,
+        &state.source,
+        SourceMode::File(path.clone()),
+    )?;
+    state.engine.show_capture(&cap).map_err(err)
+}
+
+#[tauri::command]
+pub fn close_capture(state: State<'_, AppState>) -> CmdResult<()> {
+    connect_live(&state)
+}
+
+fn connect_live(state: &AppState) -> CmdResult<()> {
+    match state::open_hardware() {
+        Ok(dev) => state::switch_to(
+            &state.engine,
+            dev,
+            &state.serial,
+            &state.source,
+            SourceMode::Hardware,
+        ),
+        Err(_) => state::switch_to(
+            &state.engine,
+            state::open_demo(),
+            &state.serial,
+            &state.source,
+            SourceMode::DemoFallback,
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+    Csv,
+    Npy,
+    Wav,
+}
+
+#[tauri::command]
+pub fn export_capture(
+    state: State<'_, AppState>,
+    path: String,
+    format: ExportFormat,
+) -> CmdResult<()> {
+    let cap = state
+        .engine
+        .capture("", &[])
+        .map_err(err)?
+        .ok_or_else(|| "nothing to export yet".to_string())?;
+    match format {
+        ExportFormat::Csv => ripple_file::export_csv(&path, &cap),
+        ExportFormat::Npy => ripple_file::export_npy(&path, &cap),
+        ExportFormat::Wav => ripple_file::export_wav(&path, &cap),
+    }
+    .map_err(err)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureInfo {
+    path: String,
+    name: String,
+    timestamp: String,
+    note: String,
+    tags: Vec<String>,
+    sample_rate: u32,
+    record_length: u64,
+    channels: usize,
+}
+
+#[tauri::command]
+pub fn list_captures() -> CmdResult<Vec<CaptureInfo>> {
+    let dir = paths::captures_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(Vec::new());
+    };
+    let mut out: Vec<CaptureInfo> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ripple"))
+        .filter_map(|p| {
+            let meta = ripple_file::read_meta(&p).ok()?;
+            let ts = chrono::DateTime::from_timestamp_millis(meta.created_unix_ms)
+                .map(|t| t.with_timezone(&chrono::Local).to_rfc3339())
+                .unwrap_or_default();
+            Some(CaptureInfo {
+                name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                path: p.display().to_string(),
+                timestamp: ts,
+                note: meta.note.clone(),
+                tags: meta.tags.clone(),
+                sample_rate: meta.sample_rate_hz,
+                record_length: meta.samples_per_channel,
+                channels: meta.channel_count(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn save_screenshot(png_base64: String, copy: bool) -> CmdResult<String> {
+    let b64 = png_base64
+        .split_once("base64,")
+        .map_or(png_base64.as_str(), |(_, b)| b);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(err)?;
+    if copy {
+        let decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
+        let mut reader = decoder.read_info().map_err(err)?;
+        let mut buf = vec![0; reader.output_buffer_size().ok_or("image too large")?];
+        let info = reader.next_frame(&mut buf).map_err(err)?;
+        let rgba = to_rgba(&buf[..info.buffer_size()], info.color_type)?;
+        let mut cb = arboard::Clipboard::new().map_err(err)?;
+        cb.set_image(arboard::ImageData {
+            width: info.width as usize,
+            height: info.height as usize,
+            bytes: rgba.into(),
+        })
+        .map_err(err)?;
+        return Ok("clipboard".into());
+    }
+    let dir = paths::pictures_dir();
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let path = dir.join(format!("ripple_{}.png", paths::stamp()));
+    std::fs::write(&path, bytes).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+fn to_rgba(data: &[u8], color: png::ColorType) -> CmdResult<Vec<u8>> {
+    Ok(match color {
+        png::ColorType::Rgba => data.to_vec(),
+        png::ColorType::Rgb => data
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => data
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return Err("indexed PNG not supported".into()),
+    })
+}
+
+#[tauri::command]
+pub async fn calibration_measure(
+    state: State<'_, AppState>,
+    step: CalStep,
+    channel: usize,
+) -> CmdResult<CalibrationResult> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.calibration_measure(step, channel))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn calibration_commit(state: State<'_, AppState>, to_eeprom: bool) -> CmdResult<()> {
+    let cal = state.engine.calibration().map_err(err)?;
+    let serial = lock(&state.serial)
+        .clone()
+        .ok_or("this device has no serial number")?;
+    state::save_calibration(&serial, &cal)?;
+    if to_eeprom {
+        if *lock(&state.source) != SourceMode::Hardware {
+            return Err("saved to the config file; EEPROM needs the real scope".into());
+        }
+        state.engine.write_device_calibration(cal).map_err(err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn calibration_reset(state: State<'_, AppState>) -> CmdResult<()> {
+    if let Some(serial) = lock(&state.serial).clone() {
+        let _ = std::fs::remove_file(paths::calibration_file(&serial));
+    }
+    let dev = state.engine.read_device_calibration().ok().flatten();
+    let cal = dev.unwrap_or_default();
+    state
+        .engine
+        .set_calibration(cal, cal != ripple_core::Calibration::default())
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn connect_demo(state: State<'_, AppState>) -> CmdResult<()> {
+    state::switch_to(
+        &state.engine,
+        state::open_demo(),
+        &state.serial,
+        &state.source,
+        SourceMode::Demo,
+    )
+}
+
+#[tauri::command]
+pub fn connect_hardware(state: State<'_, AppState>) -> CmdResult<()> {
+    let dev = state::open_hardware()?;
+    state::switch_to(
+        &state.engine,
+        dev,
+        &state.serial,
+        &state.source,
+        SourceMode::Hardware,
+    )
+}
