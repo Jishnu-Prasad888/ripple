@@ -86,8 +86,8 @@ export interface OverlayInput {
   maskFailColumns?: number;
 }
 
-export const UI_FONT = '"Barlow Semi Condensed", system-ui, sans-serif';
-export const MONO_FONT = '"IBM Plex Mono", ui-monospace, monospace';
+export const UI_FONT = '"Inter Variable", "Inter", system-ui, sans-serif';
+export const MONO_FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
 
 const MATH_SYMBOL: Record<string, string> = {
   add: "+",

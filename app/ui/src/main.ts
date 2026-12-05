@@ -1,10 +1,5 @@
-import "@fontsource/barlow-semi-condensed/latin-400.css";
-import "@fontsource/barlow-semi-condensed/latin-500.css";
-import "@fontsource/barlow-semi-condensed/latin-600.css";
-import "@fontsource/barlow-semi-condensed/latin-700.css";
-import "@fontsource/ibm-plex-mono/latin-400.css";
-import "@fontsource/ibm-plex-mono/latin-500.css";
-import "@fontsource/ibm-plex-mono/latin-600.css";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
 import "./styles/app.css";
 
 import { createBackend } from "./ipc/backend";
