@@ -71,6 +71,7 @@ pub fn f32_minmax(data: &[f32]) -> (f32, f32) {
     let rem = chunks.remainder();
     for c in chunks {
         for j in 0..LANES_F32 {
+            // f32::min/max ignore NaN and benchmark fastest here.
             mn[j] = mn[j].min(c[j]);
             mx[j] = mx[j].max(c[j]);
         }

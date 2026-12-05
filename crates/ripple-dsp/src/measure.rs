@@ -107,33 +107,60 @@ impl Levels {
 
 const HIST_BINS: usize = 256;
 
+const LANES: usize = 8;
+/// Samples summed in f32 before folding into the f64 totals. 512 per lane
+/// keeps the f32 rounding error near 3e-5 of the block's magnitude, far
+/// below one 8-bit LSB, while letting the inner loop run in f32 vectors.
+const BLOCK: usize = LANES * 512;
+
 /// Min, max, mean, RMS, top and base. `None` if no finite sample.
 pub fn levels(x: &[f32]) -> Option<Levels> {
-    let mut n = 0usize;
-    let mut min = f32::INFINITY;
-    let mut max = f32::NEG_INFINITY;
-    let mut sum = 0.0f64;
-    let mut sum2 = 0.0f64;
-    for &v in x {
-        if v.is_finite() {
-            n += 1;
-            min = min.min(v);
-            max = max.max(v);
-            let d = f64::from(v);
-            sum += d;
-            sum2 += d * d;
+    // Lane-parallel accumulators so the loop vectorises; non-finite
+    // samples are masked out rather than branched over.
+    let mut n = 0u64;
+    let mut mn = [f32::INFINITY; LANES];
+    let mut mx = [f32::NEG_INFINITY; LANES];
+    let mut total = 0.0f64;
+    let mut total2 = 0.0f64;
+    for block in x.chunks(BLOCK) {
+        let mut cnt = [0u32; LANES];
+        let mut sum = [0.0f32; LANES];
+        let mut sum2 = [0.0f32; LANES];
+        let mut lane = |j: usize, v: f32| {
+            let ok = v.is_finite();
+            let d = if ok { v } else { 0.0 };
+            cnt[j] += u32::from(ok);
+            mn[j] = mn[j].min(if ok { v } else { f32::INFINITY });
+            mx[j] = mx[j].max(if ok { v } else { f32::NEG_INFINITY });
+            sum[j] += d;
+            sum2[j] += d * d;
+        };
+        let chunks = block.chunks_exact(LANES);
+        let rem = chunks.remainder();
+        for c in chunks {
+            for (j, &v) in c.iter().enumerate() {
+                lane(j, v);
+            }
         }
+        for (j, &v) in rem.iter().enumerate() {
+            lane(j, v);
+        }
+        n += cnt.iter().map(|&c| u64::from(c)).sum::<u64>();
+        total += sum.iter().map(|&v| f64::from(v)).sum::<f64>();
+        total2 += sum2.iter().map(|&v| f64::from(v)).sum::<f64>();
     }
-    if n == 0 {
+    let count = n;
+    if count == 0 {
         return None;
     }
-    let (min, max) = (f64::from(min), f64::from(max));
+    let min = f64::from(mn.iter().copied().fold(f32::INFINITY, f32::min));
+    let max = f64::from(mx.iter().copied().fold(f32::NEG_INFINITY, f32::max));
     let (top, base) = top_base(x, min, max);
     Some(Levels {
         min,
         max,
-        mean: sum / n as f64,
-        rms: (sum2 / n as f64).sqrt(),
+        mean: total / count as f64,
+        rms: (total2 / count as f64).max(0.0).sqrt(),
         top,
         base,
     })
@@ -144,22 +171,38 @@ pub fn levels(x: &[f32]) -> Option<Levels> {
 /// clearly stands out: it holds at least 5 % of its half's samples and at
 /// least 1.5× the average count of the occupied bins in that half.
 /// Otherwise (e.g. a triangle, whose histogram is flat) the extreme
-/// (max/min) is used.
+/// (max/min) is used. The level reported is the mean of the samples in the
+/// mode bin, which for 8-bit data is exactly the dominant code's voltage.
 fn top_base(x: &[f32], min: f64, max: f64) -> (f64, f64) {
     let span = max - min;
     if span <= f64::EPSILON * max.abs().max(1.0) {
         return (max, min);
     }
-    let mut count = [0u32; HIST_BINS];
-    let mut sum = [0.0f64; HIST_BINS];
-    let scale = (HIST_BINS as f64 - 1e-6) / span;
-    for &v in x {
-        if v.is_finite() {
-            let d = f64::from(v);
-            let b = (((d - min) * scale) as usize).min(HIST_BINS - 1);
-            count[b] += 1;
-            sum[b] += d;
+    // Four interleaved sub-histograms avoid store-to-load stalls when
+    // consecutive samples land in the same bin (the common case). Bin
+    // `HIST_BINS` collects non-finite samples so the loop has no branch.
+    let mut sub = [[0u32; HIST_BINS + 1]; 4];
+    let (minf, scale) = (min as f32, ((HIST_BINS as f64 - 1e-3) / span) as f32);
+    // Clamp in float and convert through i32: the f32 → usize cast is a
+    // long saturating sequence on x86-64 and dominated this loop.
+    let top_bin_f = (HIST_BINS - 1) as f32;
+    let bin = |v: f32| -> usize {
+        let b = ((v - minf) * scale).clamp(0.0, top_bin_f) as i32 as usize;
+        if v.is_finite() { b } else { HIST_BINS }
+    };
+    let chunks = x.chunks_exact(4);
+    let rem = chunks.remainder();
+    for c in chunks {
+        for (h, &v) in sub.iter_mut().zip(c) {
+            h[bin(v)] += 1;
         }
+    }
+    for &v in rem {
+        sub[0][bin(v)] += 1;
+    }
+    let mut count = [0u32; HIST_BINS];
+    for (b, c) in count.iter_mut().enumerate() {
+        *c = sub[0][b] + sub[1][b] + sub[2][b] + sub[3][b];
     }
     let half = HIST_BINS / 2;
     let mode = |range: &mut dyn Iterator<Item = usize>| -> Option<usize> {
@@ -181,8 +224,40 @@ fn top_base(x: &[f32], min: f64, max: f64) -> (f64, f64) {
         (20 * c >= total && 2 * c * occupied >= 3 * total).then_some(k)
     };
     // Scan outward-in so ties favour the extreme bin.
-    let top = mode(&mut (half..HIST_BINS).rev()).map_or(max, |k| sum[k] / f64::from(count[k]));
-    let base = mode(&mut (0..half)).map_or(min, |k| sum[k] / f64::from(count[k]));
+    let top_bin = mode(&mut (half..HIST_BINS).rev());
+    let base_bin = mode(&mut (0..half));
+    if top_bin.is_none() && base_bin.is_none() {
+        return (max, min);
+    }
+    // Mean of the samples in each mode bin (one more pass).
+    let (mut st, mut sb) = (0.0f64, 0.0f64);
+    // Bins as i32 with -1 for "none", so the loop is branch-free.
+    let tb = top_bin.map_or(-1, |k| k as i32);
+    let bb = base_bin.map_or(-1, |k| k as i32);
+    // Lane accumulators: one scalar f64 chain would be latency-bound.
+    let mut lt = [0.0f64; LANES];
+    let mut lb = [0.0f64; LANES];
+    let mut lane = |j: usize, v: f32| {
+        let ok = v.is_finite();
+        let b = ((v - minf) * scale).clamp(0.0, top_bin_f) as i32;
+        let d = if ok { f64::from(v) } else { 0.0 };
+        lt[j] += if b == tb { d } else { 0.0 };
+        lb[j] += if b == bb { d } else { 0.0 };
+    };
+    let chunks = x.chunks_exact(LANES);
+    let rem = chunks.remainder();
+    for c in chunks {
+        for (j, &v) in c.iter().enumerate() {
+            lane(j, v);
+        }
+    }
+    for (j, &v) in rem.iter().enumerate() {
+        lane(j, v);
+    }
+    st += lt.iter().sum::<f64>();
+    sb += lb.iter().sum::<f64>();
+    let top = top_bin.map_or(max, |k| st / f64::from(count[k]));
+    let base = base_bin.map_or(min, |k| sb / f64::from(count[k]));
     (top, base)
 }
 
@@ -291,6 +366,82 @@ impl Band {
         self.prev = Some(v);
         out
     }
+
+    /// Feed a whole record, calling `f` for each transition. Equivalent to
+    /// calling `step` on every sample (a property test checks this), but
+    /// runs of samples that cannot cause an event are skipped by a
+    /// vectorised range check, so only samples near a threshold are stepped.
+    fn run<F: FnMut(Transition)>(&mut self, x: &[f32], mut f: F) {
+        let n = x.len();
+        let mut i = 0;
+        while i < n {
+            // Runs that cannot change anything: in High, either staying
+            // above `ref_down` or staying within [lo, ref_down] after
+            // crossing it; in Low, the mirror image.
+            let inf = f64::INFINITY;
+            let rest = &x[i..];
+            let skip = match (self.state, self.prev) {
+                (BandState::High, Some(p)) if p <= self.ref_down => {
+                    first_outside(rest, self.lo, self.ref_down, (true, true))
+                }
+                (BandState::High, _) => first_outside(rest, self.ref_down, inf, (false, true)),
+                (BandState::Low, Some(p)) if p >= self.ref_up => {
+                    first_outside(rest, self.ref_up, self.hi, (true, true))
+                }
+                (BandState::Low, _) => first_outside(rest, -inf, self.ref_up, (true, false)),
+                (BandState::Unknown, _) => Some(0),
+            };
+            match skip {
+                None => {
+                    self.prev = Some(f64::from(x[n - 1]));
+                    return;
+                }
+                Some(0) => {}
+                Some(k) => {
+                    i += k;
+                    self.prev = Some(f64::from(x[i - 1]));
+                }
+            }
+            if let Some(t) = self.step(i, x[i]) {
+                f(t);
+            }
+            i += 1;
+        }
+    }
+}
+
+const SKIP_CHUNK: usize = 16;
+
+/// Index of the first sample of `x` outside the interval from `lo` to `hi`
+/// (`incl` says whether each end is inclusive; NaN is always outside).
+/// Whole chunks are first tested against a slightly narrowed f32 interval,
+/// branch-free so it vectorises; only a chunk that fails is scanned
+/// exactly in f64.
+fn first_outside(x: &[f32], lo: f64, hi: f64, incl: (bool, bool)) -> Option<usize> {
+    let widen = |v: f32| v.abs() * f32::EPSILON + f32::MIN_POSITIVE;
+    let mut lo32 = lo as f32;
+    if f64::from(lo32) < lo {
+        lo32 += widen(lo32);
+    }
+    let mut hi32 = hi as f32;
+    if f64::from(hi32) > hi {
+        hi32 -= widen(hi32);
+    }
+    let inside = |v: f32| {
+        let d = f64::from(v);
+        (if incl.0 { d >= lo } else { d > lo }) && (if incl.1 { d <= hi } else { d < hi })
+    };
+    let exact = |c: &[f32]| c.iter().position(|&v| !inside(v));
+    let chunks = x.chunks_exact(SKIP_CHUNK);
+    let rem_start = x.len() - chunks.remainder().len();
+    for (k, c) in chunks.enumerate() {
+        if !c.iter().fold(true, |a, &v| a & (v > lo32) & (v < hi32)) {
+            if let Some(j) = exact(c) {
+                return Some(k * SKIP_CHUNK + j);
+            }
+        }
+    }
+    exact(&x[rem_start..]).map(|j| rem_start + j)
 }
 
 /// Edge timing of a record, in seconds.
@@ -339,7 +490,7 @@ impl Acc {
     }
 }
 
-/// Period, pulse widths and edge times in one pass (two state machines).
+/// Period, pulse widths and edge times (two hysteresis state machines).
 pub fn timing(x: &[f32], dt: f64, lv: &Levels) -> Timing {
     if !has_amplitude(lv) {
         return Timing::default();
@@ -363,29 +514,27 @@ pub fn timing(x: &[f32], dt: f64, lv: &Levels) -> Timing {
         Acc::default(),
     );
 
-    for (i, &v) in x.iter().enumerate() {
-        if let Some(t) = mid_band.step(i, v) {
-            let d = usize::from(t.rising);
-            first[d].get_or_insert(t.t_ref);
-            last[d] = t.t_ref;
-            count[d] += 1;
-            if let Some((was_rising, tp)) = prev_edge {
-                if was_rising && !t.rising {
-                    pw.add(t.t_ref - tp);
-                } else if !was_rising && t.rising {
-                    nw.add(t.t_ref - tp);
-                }
-            }
-            prev_edge = Some((t.rising, t.t_ref));
-        }
-        if let Some(t) = edge_band.step(i, v) {
-            if t.rising {
-                rise.add(t.t_far - t.t_ref);
-            } else {
-                fall.add(t.t_far - t.t_ref);
+    mid_band.run(x, |t| {
+        let d = usize::from(t.rising);
+        first[d].get_or_insert(t.t_ref);
+        last[d] = t.t_ref;
+        count[d] += 1;
+        if let Some((was_rising, tp)) = prev_edge {
+            if was_rising && !t.rising {
+                pw.add(t.t_ref - tp);
+            } else if !was_rising && t.rising {
+                nw.add(t.t_ref - tp);
             }
         }
-    }
+        prev_edge = Some((t.rising, t.t_ref));
+    });
+    edge_band.run(x, |t| {
+        if t.rising {
+            rise.add(t.t_far - t.t_ref);
+        } else {
+            fall.add(t.t_far - t.t_ref);
+        }
+    });
 
     let mut span = 0.0;
     let mut periods = 0u32;
@@ -489,16 +638,14 @@ fn phase_rad(a: &[f32], b: &[f32], dt: f64) -> Option<(f64, f64)> {
     let h = HYSTERESIS * lv.amplitude();
     let mut band = Band::new(mid - h, mid + h, mid, mid);
     let (mut c, mut s, mut n) = (0.0f64, 0.0f64, 0u32);
-    for (i, &v) in b.iter().enumerate() {
-        if let Some(t) = band.step(i, v) {
-            if t.rising {
-                let theta = std::f64::consts::TAU * (t.t_ref * dt - t0) / period;
-                c += theta.cos();
-                s += theta.sin();
-                n += 1;
-            }
+    band.run(b, |t| {
+        if t.rising {
+            let theta = std::f64::consts::TAU * (t.t_ref * dt - t0) / period;
+            c += theta.cos();
+            s += theta.sin();
+            n += 1;
         }
-    }
+    });
     if n == 0 || (c * c + s * s).sqrt() < 1e-6 * f64::from(n) {
         return None;
     }
@@ -778,6 +925,29 @@ mod tests {
             let x = through_adc(&sine(n, FS, f, peak, ph, 0.0));
             let m = measure(MeasureKind::Freq, &x, DT).unwrap();
             prop_assert!(rel(m, f) < 0.005, "f {} measured {}", f, m);
+        }
+
+        /// The skipping `run` reports exactly what per-sample `step` does.
+        #[test]
+        fn band_run_matches_step(
+            x in proptest::collection::vec(prop_oneof![9 => -1.0f32..1.0, 1 => Just(f32::NAN)], 0..400),
+            lo in -0.8f64..0.0,
+            w in 0.0f64..0.8,
+            edge in any::<bool>(),
+        ) {
+            let hi = lo + w;
+            let (ru, rd) = if edge { (lo, hi) } else { (0.5 * (lo + hi), 0.5 * (lo + hi)) };
+            let mut a = Band::new(lo, hi, ru, rd);
+            let mut b = Band::new(lo, hi, ru, rd);
+            let mut want = Vec::new();
+            for (i, &v) in x.iter().enumerate() {
+                if let Some(t) = a.step(i, v) {
+                    want.push(t);
+                }
+            }
+            let mut got = Vec::new();
+            b.run(&x, |t| got.push(t));
+            prop_assert_eq!(want, got);
         }
 
         #[test]
