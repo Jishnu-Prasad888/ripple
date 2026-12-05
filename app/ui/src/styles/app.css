@@ -958,6 +958,8 @@ kbd {
 }
 
 .btn-ghost {
+  flex: none;
+  white-space: nowrap;
   border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--text-dim);
