@@ -2,6 +2,7 @@
 // runs (and can be demoed) with plain `npm run dev`.
 
 import type {
+  BodeRequest,
   CalibrationResult,
   CalibrationStep,
   CaptureInfo,
@@ -10,8 +11,12 @@ import type {
   MeasureChannel,
   RunAction,
   Settings,
+  SetupInfo,
   Status,
 } from "./types";
+
+/** Kinds of file the save picker knows. */
+export type SaveKind = ExportFormat | "ripple" | "svg";
 
 export interface Backend {
   readonly kind: "tauri" | "mock";
@@ -34,9 +39,20 @@ export interface Backend {
   calibrationReset(): Promise<void>;
   connectDemo(): Promise<void>;
   connectHardware(): Promise<void>;
+  // v2
+  saveSvg(svg: string, path: string | null): Promise<string>;
+  listSetups(): Promise<SetupInfo[]>;
+  saveSetup(name: string): Promise<void>;
+  loadSetup(name: string): Promise<Settings>;
+  deleteSetup(name: string): Promise<void>;
+  loggerStart(path: string | null, maxBytes: number | null): Promise<string>;
+  loggerStop(): Promise<void>;
+  listAudioOutputs(): Promise<string[]>;
+  bodeStart(req: BodeRequest): Promise<void>;
+  bodeStop(): Promise<void>;
   /** File pickers (dialog plugin in Tauri, file input / fake paths in the mock). */
   pickOpenCapture(): Promise<string | null>;
-  pickSavePath(kind: ExportFormat | "ripple", defaultName: string): Promise<string | null>;
+  pickSavePath(kind: SaveKind, defaultName: string): Promise<string | null>;
 }
 
 declare global {
