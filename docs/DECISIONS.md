@@ -174,3 +174,15 @@ low-pass within 0.5 dB and 5° (simulated device; real sound card is
 *hardware*). The calibration output works as a 32 Hz–100 kHz square-wave
 generator, and the probe-compensation helper reports overshoot live with
 a clear "under / good / over" verdict.
+
+## D14: cpal for the Bode plot (app)
+
+The Bode plot (M11) needs a signal generator, and the 6022BE has none
+besides the fixed square-wave calibration output, so the sound card plays
+the test tones. `cpal` 0.18.2 (app only) is the standard pure-Rust audio
+output crate, maintained by RustAudio, with ALSA/PulseAudio/PipeWire
+support on Linux. The engine only sees a `ToneOutput` trait, so the
+engine stays testable with a simulated generator and has no audio
+dependency. On Linux it links `libasound`: building needs `libasound2-dev`
+(CI must install it next to the webkit packages); at run time only the
+ALSA library that every desktop already has.

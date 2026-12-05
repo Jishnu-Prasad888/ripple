@@ -29,6 +29,11 @@ pub fn calibration_file(serial: &str) -> PathBuf {
         .join(format!("{safe}.toml"))
 }
 
+/// `~/.config/ripple/setups`, named setups.
+pub fn setups_dir() -> PathBuf {
+    config_dir().join("setups")
+}
+
 /// `~/Documents/Ripple`, where captures are saved by default.
 pub fn captures_dir() -> PathBuf {
     directories::UserDirs::new()

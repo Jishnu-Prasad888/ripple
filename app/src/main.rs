@@ -6,8 +6,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod commands;
 mod paths;
+mod setups;
 mod state;
 
 use state::AppState;
@@ -49,6 +51,16 @@ fn main() {
             commands::calibration_reset,
             commands::connect_demo,
             commands::connect_hardware,
+            commands::save_svg,
+            commands::list_setups,
+            commands::save_setup,
+            commands::load_setup,
+            commands::delete_setup,
+            commands::logger_start,
+            commands::logger_stop,
+            commands::list_audio_outputs,
+            commands::bode_start,
+            commands::bode_stop,
         ])
         .build(tauri::generate_context!());
     match app {
