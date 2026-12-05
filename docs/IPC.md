@@ -358,6 +358,15 @@ interface AnalysisSettings {
   eye:       { enabled: boolean; source: 0 | 1; bitRate: number | null };        // null = auto
   mask:      { enabled: boolean; source: 0 | 1; reference: 0 | 1 | 2 | 3;
                toleranceX: number; toleranceY: number; stopOnFail: boolean };   // divisions
+  curve: CurveSettings;                                                          // v3
+}
+type CurveDrive = "calibration" | "sound" | "external";
+interface CurveSettings {
+  enabled: boolean;
+  ohms: number;        // series resistor, 1 Ω – 10 MΩ (default 1000)
+  drive: CurveDrive;   // default "calibration"
+  toneHz: number;      // sound-card drive, 20 Hz – 20 kHz (default 100)
+  toneLevel: number;   // sound-card drive, 0–1 of full scale (default 0.5)
 }
 ```
 
@@ -373,6 +382,14 @@ interface AnalysisSettings {
 - **Mask:** the envelope is the reference trace ± `toleranceY` divisions,
   widened by ± `toleranceX` divisions, sent as a Trace on channel 10.
   `stopOnFail` stops acquisition on the first failing record.
+- **Component tester** (v3, `analysis.curve.enabled`): CH1 is across the
+  part, CH2 on the drive side of the series resistor. The XY section
+  (5) then carries `[CH1, CH2 − CH1]` pairs instead of `[CH1, CH2]`: the
+  part's voltage against the resistor's, which is its current × `ohms`.
+  The XY section is sent whenever the tester is on, even if
+  `display.xy` is off. `Status.curve` says what the trace looks like.
+  The UI turns on XY, both channels at offset 0 and a CH2 trigger with
+  the tester; with the `sound` drive it plays the sine with `curve_tone`.
 - **ETS** (`acquisition.mode = "ets"`): for repetitive signals only;
   records are interleaved by their sub-sample trigger phase to an
   effective rate of `sampleRate × etsFactor` (2–64, default 10), reported
@@ -398,8 +415,17 @@ interface Status {
   eye: { bitRate: number; ui: number } | null;              // recovered clock
   logger: { path: string; bytes: number; samples: number; seconds: number } | null;
   bode: { running: boolean; progress: number; points: BodePoint[]; error: string | null } | null;
+  curve: CurveStatus | null;                                 // v3, while the tester is on
 }
 interface BodePoint { freq: number; gainDb: number; phaseDeg: number }
+type CurvePart = "open" | "short" | "resistor" | "capacitor" | "diode" | "unknown";
+interface CurveStatus {
+  part: CurvePart;
+  value: number | null;  // Ω, F, or the diode's forward voltage at its peak current (negative = conducts backwards)
+  at: number | null;     // diode: that peak current, A
+  vPp: number;           // peak-to-peak volts across the part
+  iPp: number;           // peak-to-peak amperes through it
+}
 ```
 
 New badge codes: `ets`, `mask-fail`, `logger`, `decode-error`.
@@ -552,3 +578,19 @@ input **and** CH1, and the device's output to CH2. Gain is
 fit at each frequency, so the sound card's own level and latency cancel.
 Frequencies are log-spaced; the useful range is about 20 Hz to 0.4 × the
 sound card's sample rate.
+
+### Component tester (v3)
+
+| Command | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `curve_tone` | `{ on: boolean, freq: number, level: number, device: string \| null }` | `void` | Starts, retunes or stops the sound-card sine; `level` 0–1; `device` null = default output |
+| `curve_demo` | `{ part: DemoPart \| null }` | `string` | Demo source only: puts a part on the simulator's tester, driven as `analysis.curve` says; returns its name. `null` restores the demo signals |
+
+```ts
+type DemoPart = "resistor" | "diode" | "capacitor" | "open" | "short";
+```
+
+The demo parts are a 2.2 kΩ resistor, a silicon diode, a 1 µF capacitor
+(100 nF with the calibration drive), nothing and a short, behind
+`analysis.curve.ohms`, with the calibration output's 0–2 V square or a
+2 V-peak sine at `toneHz` for the other drives.

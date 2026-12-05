@@ -274,7 +274,7 @@ Build in this order. **Do not start a milestone until the previous one meets its
 
 ### M18 — Component tester
 
-- [ ] I–V curve tracer driven by the calibration output, shown in XY
+- [x] I–V curve tracer driven by the calibration output, a sound-card sine or a generator, shown in XY (D19)
 
 M7–M11 each need written acceptance criteria in `docs/DECISIONS.md` before work starts, in the same style as M0–M6.
 
