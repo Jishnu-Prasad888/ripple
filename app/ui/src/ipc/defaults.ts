@@ -56,6 +56,7 @@ export function defaultSettings(): Settings {
       { kind: "rise", channel: 1 },
     ],
     measureStats: false,
+    measureGate: { mode: "screen", t0: -1e-4, t1: 1e-4 },
     calOutputHz: 1000,
     theme: "dark",
     decoders: [defaultDecoder(), defaultDecoder()],

@@ -351,6 +351,14 @@ export interface MeasurementSlot {
   channel: MeasureChannel;
 }
 
+export type GateMode = "screen" | "cursors" | "zoom";
+
+export interface MeasureGate {
+  mode: GateMode;
+  t0: number;
+  t1: number;
+}
+
 export interface Settings {
   channels: [ChannelSettings, ChannelSettings];
   timebase: { secPerDiv: number; delay: number };
@@ -360,6 +368,8 @@ export interface Settings {
   math: MathSettings;
   measurements: MeasurementSlot[];
   measureStats: boolean;
+  /** Where measurements look (v3): whole screen, between t0 and t1 (s from trigger), or the zoom window. */
+  measureGate: MeasureGate;
   calOutputHz: number;
   theme: Theme;
   decoders: [DecoderSettings, DecoderSettings];

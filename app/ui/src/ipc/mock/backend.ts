@@ -486,6 +486,13 @@ export class MockBackend implements Backend {
 
     if (s.display.fft.enabled) this.writeSpectrum(w, rec, cols, tStep);
     this.writeAnalysis(w, rec, cols, fresh);
+    // Gated measurements look at part of the record (Settings.measureGate).
+    const g = s.measureGate;
+    if (g.mode === "cursors") this.fillMeasurementBuffers(rec, Math.min(g.t0, g.t1), Math.abs(g.t1 - g.t0));
+    else if (g.mode === "zoom" && s.display.zoom.enabled) {
+      const zs = span / Math.max(1, s.display.zoom.factor);
+      this.fillMeasurementBuffers(rec, s.display.zoom.center - zs / 2, zs);
+    }
     this.computeMeasurements(cols, tStep, rec);
 
     const buf = w.finish();

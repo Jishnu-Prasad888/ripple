@@ -31,8 +31,39 @@ pub struct Settings {
     pub analysis: AnalysisSettings,
     pub measurements: Vec<MeasurementSel>,
     pub measure_stats: bool,
+    /// Which part of the record measurements use (v3).
+    pub measure_gate: MeasureGate,
     pub cal_output_hz: u32,
     pub theme: Theme,
+}
+
+/// Where measurements look (v3): the whole screen, between the time
+/// cursors (`t0`, `t1`, seconds from the trigger) or the zoom window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MeasureGate {
+    pub mode: GateMode,
+    pub t0: f64,
+    pub t1: f64,
+}
+
+impl Default for MeasureGate {
+    fn default() -> Self {
+        MeasureGate {
+            mode: GateMode::Screen,
+            t0: -1e-4,
+            t1: 1e-4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GateMode {
+    #[default]
+    Screen,
+    Cursors,
+    Zoom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -720,6 +751,7 @@ impl Default for Settings {
                 },
             ],
             measure_stats: false,
+            measure_gate: MeasureGate::default(),
             cal_output_hz: 1000,
             theme: Theme::Dark,
         }
@@ -818,6 +850,9 @@ impl Settings {
         d.fft.averages = d.fft.averages.clamp(1, 256);
         d.zoom.center = finite_or(d.zoom.center, 0.0).clamp(-1000.0, 1000.0);
         d.zoom.factor = finite_or(d.zoom.factor, 10.0).clamp(2.0, 1000.0);
+        let g = &mut self.measure_gate;
+        let (t0, t1) = ordered(finite_or(g.t0, -1e-4), finite_or(g.t1, 1e-4));
+        (g.t0, g.t1) = (t0.clamp(-1e4, 1e4), t1.clamp(-1e4, 1e4));
         let m = &mut self.math;
         m.a = m.a.min(1);
         m.b = m.b.min(1);
