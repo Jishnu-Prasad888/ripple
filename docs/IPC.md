@@ -216,7 +216,7 @@ rejected promise with a string message.
 | `save_capture` | `{ path: string \| null, note: string, tags: string[] }` | `string` | null path = default `~/Documents/Ripple/ripple_<timestamp>.ripple`; returns path |
 | `open_capture` | `{ path: string }` | `void` | Switches the source to file replay |
 | `close_capture` | — | `void` | Back to live (or demo) |
-| `export_capture` | `{ path: string, format: "csv" \| "npy" \| "wav" }` | `void` | Current record |
+| `export_capture` | `{ path: string, format: "csv" \| "npy" \| "wav" \| "sr" \| "vcd" }` | `void` | Current record. `sr` and `vcd` are v3; see "Interchange exports" |
 | `list_captures` | — | `CaptureInfo[]` | Files in the captures directory |
 | `save_screenshot` | `{ pngBase64: string, copy: boolean }` | `string` | `copy: false` saves to `~/Pictures/Ripple/ripple_<timestamp>.png` and returns the path. `copy: true` copies the image to the clipboard instead and returns the literal string `"clipboard"` |
 | `calibration_measure` | `{ step: "zero" \| "gain", channel: 0 \| 1 }` | `CalibrationResult` | Wizard steps; uses the scope's own calibration output for gain |
@@ -420,6 +420,7 @@ New badge codes: `ets`, `mask-fail`, `logger`, `decode-error`.
 | `bode_stop` | — | `void` | |
 | `sigrok_status` | — | `SigrokStatus` | v3. Loads libsigrokdecode on the first call |
 | `sigrok_decode` | `{ lane: 0 \| 1 }` | `SigrokDecoded` | v3. The lane's sigrok decoder over the whole record on screen; at most 20 000 items |
+| `save_report` | `{ html: string, path: string \| null }` | `string` | v3. Writes a report the UI built; must start with `<!DOCTYPE html>`. null = `~/Documents/Ripple/ripple_report_<timestamp>.html` |
 
 ```ts
 interface SigrokStatus {
@@ -439,6 +440,36 @@ interface SigrokDecoded {
   truncated: boolean;
 }
 ```
+
+### Interchange exports (v3)
+
+Both formats hold every stored channel twice: as analog volts at the
+probe tip (`CH1`, `CH2`) and as a logic signal (`D1`, `D2`) cut midway
+between the channel's 2nd and 98th percentile codes, with 2 codes of
+hysteresis. A channel with less than 8 codes between those levels is
+cut at code 144 (just above 0 V), so a flat line reads steadily 0 or 1.
+
+- **`.sr`**: sigrok session format 2, a ZIP of stored entries: `version`
+  (`2`), `metadata` (INI: `samplerate`, `total probes`, `probe1..`,
+  `total analog`, `analog3..`, `unitsize=1`, `capturefile=logic-1`),
+  `logic-1-1` (one byte per sample, bit k = `D(k+1)`) and
+  `analog-1-<n>-1` (float32 little-endian volts). Opens in PulseView and
+  `sigrok-cli -i`. Limited to 4 GiB (no ZIP64).
+- **`.vcd`**: `$var real 64` for the analog channels and `$var wire 1`
+  for the logic ones, changes only. The timescale is the coarsest of
+  100 ms … 1 ps that divides the sample period exactly (1 µs at 1 MS/s),
+  else 1 ps with rounded times. Time 0 is the first sample; the trigger
+  time and the capture note are in the `$comment`.
+
+### Report (v3)
+
+The UI builds the report (`app/ui/src/state/report.ts`) and saves it
+with `save_report`: one HTML file with no external resources: the
+waveform as a PNG data URL (light theme unless asked otherwise), notes,
+the measurements (with mean, min, max, σ and count when statistics are
+on), the setup, and the settings that differ from the defaults. A print
+stylesheet sets A4 and keeps figures, tables and rows whole; the file's
+own "Print / PDF" button is hidden on paper.
 
 `error` marks annotation classes whose id contains "err" or "warn".
 
