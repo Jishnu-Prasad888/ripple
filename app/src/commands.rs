@@ -538,3 +538,82 @@ pub fn set_actions(
 ) -> CmdResult<AutomationState> {
     state.automation.set_actions(actions)
 }
+
+/// Start, retune or stop the component tester's sound-card sine (v3).
+#[tauri::command]
+pub async fn curve_tone(
+    state: State<'_, AppState>,
+    on: bool,
+    freq: f64,
+    level: f32,
+    device: Option<String>,
+) -> CmdResult<()> {
+    use ripple_engine::ToneOutput as _;
+    let slot = state.tone.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut tone = lock(&slot);
+        if !on {
+            // Dropping the output closes its stream.
+            *tone = None;
+            return Ok(());
+        }
+        if tone.is_none() {
+            *tone = Some(audio::SoundCardTone::open(device.as_deref())?);
+        }
+        let t = tone.as_mut().ok_or("no sound card")?;
+        t.play(freq, level.clamp(0.0, 1.0))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Put a part on the simulator's component tester (v3): "resistor",
+/// "diode", "capacitor", "open" or "short", driven like the tester's
+/// settings say; null puts the demo signals back. Demo source only.
+#[tauri::command]
+pub fn curve_demo(state: State<'_, AppState>, part: Option<String>) -> CmdResult<String> {
+    use ripple_engine::settings::CurveDrive;
+    use ripple_sim::curve::{Component, Drive, curve_tracer};
+    if !matches!(
+        *lock(&state.source),
+        SourceMode::Demo | SourceMode::DemoFallback
+    ) {
+        return Err("demo parts need the demo source".into());
+    }
+    let Some(part) = part else {
+        return state::switch_to(
+            &state.engine,
+            state::open_demo(),
+            &state.serial,
+            &state.source,
+            SourceMode::Demo,
+        )
+        .map(|()| "demo signals".to_string());
+    };
+    let handle = state::demo_handle().ok_or("no simulator")?;
+    let s = state.settings();
+    let c = s.analysis.curve;
+    let drive = match c.drive {
+        CurveDrive::Calibration => Drive::Calibration {
+            hz: s.cal_output_hz,
+        },
+        CurveDrive::Sound | CurveDrive::External => Drive::Sine {
+            hz: c.tone_hz,
+            peak: 2.0,
+        },
+    };
+    let square = matches!(drive, Drive::Calibration { .. });
+    let (component, name) = match part.as_str() {
+        "resistor" => (Component::Resistor { ohms: 2200.0 }, "2.2 kΩ resistor"),
+        "diode" => (Component::SILICON_DIODE, "silicon diode"),
+        "capacitor" if square => (Component::Capacitor { farads: 100e-9 }, "100 nF capacitor"),
+        "capacitor" => (Component::Capacitor { farads: 1e-6 }, "1 µF capacitor"),
+        "open" => (Component::Open, "nothing (open)"),
+        "short" => (Component::Short, "a short"),
+        other => return Err(format!("unknown part {other:?}")),
+    };
+    if !handle.set_signals(curve_tracer(drive, c.ohms, component)) {
+        return Err("the simulator has stopped".into());
+    }
+    Ok(name.to_string())
+}

@@ -65,6 +65,8 @@ pub struct AppState {
     pub source: Arc<Mutex<SourceMode>>,
     pub serial: Arc<Mutex<Option<String>>>,
     pub automation: Arc<Automation>,
+    /// The component tester's sound-card drive, while it plays.
+    pub tone: Arc<Mutex<Option<crate::audio::SoundCardTone>>>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -77,8 +79,18 @@ pub fn open_hardware() -> Result<Box<dyn Device>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Remote control of the newest simulator, for the component tester's
+/// demo parts.
+static DEMO: Mutex<Option<ripple_sim::SimHandle>> = Mutex::new(None);
+
 pub fn open_demo() -> Box<dyn Device> {
-    Box::new(ripple_sim::Simulator::new())
+    let sim = ripple_sim::Simulator::new();
+    *lock(&DEMO) = Some(sim.handle());
+    Box::new(sim)
+}
+
+pub fn demo_handle() -> Option<ripple_sim::SimHandle> {
+    lock(&DEMO).clone()
 }
 
 pub fn load_calibration(serial: &str) -> Option<Calibration> {
@@ -152,6 +164,7 @@ impl AppState {
             source: Arc::new(Mutex::new(mode)),
             serial: Arc::new(Mutex::new(serial)),
             automation,
+            tone: Arc::new(Mutex::new(None)),
         };
         state.spawn_settings_saver();
         state.spawn_hotplug_watcher();
