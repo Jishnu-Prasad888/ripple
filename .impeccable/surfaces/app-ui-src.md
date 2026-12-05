@@ -13,7 +13,7 @@ Scope: the whole desktop window (top bar, waveform view, signal bar, measurement
 
 THESIS: The category standard (the owner's choice): a modern bench-scope application executed at Keysight / R&S MXO / Saleae Logic 2 / Linear polish. It refuses the generic dark "settings page next to a chart": an endless scrolling form, rounded cards with side bars, and flat text toolbars.
 
-OWN-WORLD: Layered neutral greys (darkest = the plot, then the app ground, panels, then raised controls) with hairline borders and 4–6 px radii. One UI accent (blue) for focus and selection only. Run is green and Stop is red. Channels follow the bench convention: CH1 yellow, CH2 cyan, Math magenta, Ref grey. Inter (tabular numerals) for everything; mono only for decoded hex/ASCII. Compact 28 px controls, segmented buttons, steppers, consistent icon stroke.
+OWN-WORLD: Layered neutral greys (darkest = the plot, then the app ground, panels, then raised controls) with hairline borders and 4–6 px radii. One UI accent (blue) for focus and selection only. Run is green and Stop is red. Channels follow the bench convention: CH1 yellow, CH2 cyan, Math magenta, Ref grey. Inter (tabular numerals) for every label, heading and control name; JetBrains Mono only for live numeric values (readouts, stepper values, measurements, values redrawn every frame on the canvas) and decoded hex/ASCII, because its fixed-width figures keep changing numbers from jittering. Compact 28 px controls, segmented buttons, steppers, consistent icon stroke.
 
 STORY: At a glance the user sees whether the scope is running or triggered, what each channel is set to, and the key numbers. They change any setting in one or two clicks or one key, and find advanced tools without scrolling.
 

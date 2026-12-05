@@ -14,7 +14,7 @@
   --line-strong: #33363d;
   --text: #e9eaec;
   --text-dim: #a0a4ab;
-  --text-faint: #6c7078;
+  --text-faint: #858991;
   --screen: #08090b;
   --ch1: #ffd43b;
   --ch2: #38d2f0;
@@ -40,7 +40,7 @@
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --bar-h: 44px;
   --panel-w: 320px;
-  --rail-w: 60px;
+  --rail-w: 64px;
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
   --press: color-mix(in srgb, var(--text) 10%, transparent);
   --focus: 0 0 0 1px var(--chrome), 0 0 0 3px color-mix(in srgb, var(--accent) 75%, transparent);
@@ -130,7 +130,7 @@ textarea {
 kbd {
   display: inline-block;
   min-width: 18px;
-  font: 500 10.5px / 1 var(--mono);
+  font: 600 10.5px / 1 var(--ui);
   text-align: center;
   padding: 3px 5px;
   border-radius: 4px;
@@ -187,7 +187,7 @@ kbd {
   align-items: center;
   gap: 12px;
   padding: 0 8px 0 14px;
-  background: var(--chrome);
+  background: color-mix(in srgb, var(--chrome) 55%, var(--raised));
   border-bottom: 1px solid var(--line);
   min-width: 0;
   white-space: nowrap;
@@ -311,36 +311,47 @@ kbd {
   padding: 0 11px;
 }
 
-/* Run / Stop key: green to start, red to stop, like the bench key it stands for. */
+/* Run / Stop key: lit green while acquiring, red when stopped, like the bench key. */
 .sb-transport .sb-run {
-  min-width: 78px;
-  padding: 0 12px 0 10px;
+  gap: 8px;
+  height: 32px;
+  min-width: 112px;
+  padding: 0 14px 0 12px;
   border-color: transparent;
+  background: var(--stop);
+  color: #190505;
+  font-size: var(--fs-l);
+  font-weight: 650;
+}
+
+.sb-transport .sb-run.is-live {
   background: var(--run);
   color: #06120b;
-  font-weight: 650;
 }
 
 .sb-transport .sb-run:hover {
   border-color: transparent;
-  background: color-mix(in srgb, var(--run) 88%, white);
-}
-
-.sb-transport .sb-run.is-live {
-  background: var(--stop);
-  color: #190505;
-}
-
-:root[data-theme="light"] .sb-transport .sb-run.is-live {
-  color: #fff;
-}
-
-.sb-transport .sb-run.is-live:hover {
   background: color-mix(in srgb, var(--stop) 88%, white);
 }
 
-.sb-run svg {
-  fill: currentColor;
+.sb-transport .sb-run.is-live:hover {
+  background: color-mix(in srgb, var(--run) 88%, white);
+}
+
+:root[data-theme="light"] .sb-transport .sb-run:not(.is-live) {
+  color: #fff;
+}
+
+.sb-run-lamp {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.sb-run.is-live .sb-run-lamp {
+  opacity: 0.9;
 }
 
 .sb-btn.is-on,
@@ -461,7 +472,7 @@ kbd {
   border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--text-dim);
-  font: 600 var(--fs-s) / 1 var(--mono);
+  font: 600 var(--fs-s) / 1 var(--ui);
   --c: var(--text-dim);
 }
 
@@ -679,11 +690,10 @@ kbd {
   color: var(--error);
 }
 
-/* ---------- measurement strip ---------- */
+/* ---------- measurement strip: a compact table ---------- */
 
 .measstrip {
   flex: none;
-  min-height: 62px;
   border-top: 1px solid var(--line);
   background: var(--chrome);
   display: flex;
@@ -692,40 +702,21 @@ kbd {
 
 .ms-row {
   display: grid;
-  grid-template-columns: repeat(var(--n, 8), minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   flex: 1;
   min-width: 0;
 }
 
-/* Set by MeasureStrip.fit(): stacked statistics, a smaller value font, then two rows. */
-.ms-tight .ms-value {
-  font-size: 16px;
-}
-
-.ms-tight .ms-cell {
-  padding-right: 8px;
-}
-
-.ms-stack .ms-stats {
-  grid-template-columns: auto;
-}
-
-.ms-wrap .ms-row {
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-}
-
-.ms-wrap .ms-cell {
-  border-bottom: 1px solid var(--line);
-}
-
 .ms-cell {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 8px 12px 9px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 2px;
+  padding: 7px 14px;
   border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: -1px;
   min-width: 0;
   --c: var(--ch1);
 }
@@ -740,24 +731,28 @@ kbd {
 .ms-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: var(--fs-s);
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-m);
   color: var(--text-dim);
-  font-weight: 550;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-/* Source tag: the same solid colour tag as the readout tiles on the plot. */
+/* Source tag: the same solid colour tag as the signal tiles on the plot. */
 .ms-ch {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   min-width: 16px;
-  height: 15px;
+  height: 16px;
   padding: 0 3px;
   border-radius: 3px;
   background: var(--c);
   color: #0b0c0e;
-  font: 700 10px / 1 var(--ui);
+  font: 700 10.5px / 1 var(--ui);
 }
 
 :root[data-theme="light"] .ms-ch {
@@ -765,13 +760,16 @@ kbd {
 }
 
 .ms-value {
-  font: 500 var(--fs-xl) / 1.1 var(--mono);
-  letter-spacing: -0.02em;
+  font: 500 16px / 1.2 var(--mono);
+  letter-spacing: -0.01em;
   color: var(--text);
+  text-align: right;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+}
+
+.ms-tight .ms-value {
+  font-size: 15px;
 }
 
 .ms-value.na {
@@ -779,11 +777,17 @@ kbd {
 }
 
 .ms-stats {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
   gap: 0 10px;
   font: 400 10.5px / 1.4 var(--mono);
   color: var(--text-dim);
+}
+
+.ms-stack .ms-stats {
+  grid-template-columns: repeat(2, auto);
 }
 
 .ms-stat {
@@ -796,11 +800,11 @@ kbd {
 .ms-sk {
   color: var(--text-faint);
   font-family: var(--ui);
-  min-width: 18px;
 }
 
 .ms-empty {
   flex: 1;
+  min-height: 40px;
   border: 0;
   background: transparent;
   color: var(--text-faint);
@@ -886,8 +890,8 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  width: 54px;
-  height: 48px;
+  width: 58px;
+  height: 50px;
   border: 0;
   border-radius: var(--r-m);
   background: transparent;
@@ -896,7 +900,7 @@ kbd {
 }
 
 .rail-label {
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
   line-height: 1;
@@ -1051,6 +1055,9 @@ kbd {
 }
 
 .seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   white-space: nowrap;
   height: 22px;
   padding: 0 9px;
@@ -1114,15 +1121,25 @@ kbd {
 }
 
 .ctl-select {
+  appearance: none;
+  -webkit-appearance: none;
   width: 150px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 26px 0 9px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a0a4ab' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-s);
-  background: var(--sunken);
+  background-color: var(--sunken);
   font-family: var(--ui);
   font-size: var(--fs-m);
   transition: border-color var(--dur) var(--ease);
+}
+
+:root[data-theme="light"] .ctl-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f5560' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
 }
 
 .ctl-select:hover {
@@ -1197,7 +1214,7 @@ kbd {
 .ch-gain {
   flex: 1;
   text-align: right;
-  font: 500 var(--fs-xs) / 1 var(--mono);
+  font: 500 var(--fs-xs) / 1 var(--ui);
   color: var(--text-faint);
 }
 
@@ -1222,6 +1239,14 @@ kbd {
   --ch: var(--ch1);
 }
 
+.lane-card.off {
+  padding-bottom: 0;
+}
+
+.lane-card.off .ch-body {
+  display: none;
+}
+
 .lane-card .ch-name {
   font-size: var(--fs-s);
 }
@@ -1233,7 +1258,7 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
-  font: 500 var(--fs-xs) / 1 var(--mono);
+  font: 500 var(--fs-xs) / 1 var(--ui);
   color: var(--text-faint);
 }
 
@@ -1339,7 +1364,7 @@ kbd {
 }
 
 .meas-ch {
-  font: 500 var(--fs-xs) / 1 var(--mono);
+  font: 500 var(--fs-xs) / 1 var(--ui);
   color: var(--c);
 }
 
@@ -1455,7 +1480,7 @@ kbd {
 
 .ref-name {
   width: 24px;
-  font: 600 var(--fs-s) / 1 var(--mono);
+  font: 600 var(--fs-s) / 1 var(--ui);
   color: var(--ref);
 }
 
