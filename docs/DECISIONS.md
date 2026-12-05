@@ -35,20 +35,8 @@ boundary check, release build, all with `--locked` so the committed
 will add `libusb-1.0-0-dev` to the runner (or use rusb's `vendored` feature,
 decided then).
 
-## Open questions for the owner
+## D5: Licence GPL-3.0-or-later (owner decision)
 
-- **Project licence.** Not set yet. The 6022BE firmware is GPL and will be
-  embedded with `include_bytes!` and uploaded to the device at runtime. Whether
-  that counts as mere aggregation or makes the binary GPL is your call; the
-  simplest safe choice is GPL-3.0 for Ripple itself. Until decided, crates have
-  no `license` field.
-- **`ripple-sim` → `ripple-file`.** PLAN.md §5 lists `ripple-sim` as depending
-  only on `ripple-core`, but §5 and §12 also have it replay `.ripple` files,
-  which means parsing them. Proposal: allow `ripple-sim` → `ripple-file`
-  (both are pure crates, so no USB/UI/GPU leaks). Alternative: move replay
-  into `ripple-file` as a second `Device` implementation.
-- **`app` → `hantek-usb` and `ripple-sim`.** The app has to construct a
-  concrete `Device` (real scope, `--demo`, or an opened file), but §5's app
-  dependency list leaves out both crates that provide one. Proposal: `app`
-  depends on both and uses them only to build a `Box<dyn Device>`; everything
-  past that point sees only the trait.
+The owner chose GPL-3.0. It is also compatible with the firmware: its source
+headers are LGPL-2.1+ / GPL-2.0+ and its repository is GPL-3.0, so embedding
+the `.hex` in a GPL-3.0 binary raises no conflict. The full text is in `LICENSE`.
