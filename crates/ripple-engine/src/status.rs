@@ -145,6 +145,20 @@ pub struct EyeStatus {
     pub ui: f64,
 }
 
+/// Component tester result (v3): see `ripple_dsp::curve`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurveStatus {
+    pub part: ripple_dsp::curve::Part,
+    /// Ohms, farads, or the diode's forward voltage (negative when it
+    /// conducts the other way round).
+    pub value: Option<f64>,
+    /// Diode: current at that voltage, amperes.
+    pub at: Option<f64>,
+    pub v_pp: f64,
+    pub i_pp: f64,
+}
+
 /// Data logger progress (v2).
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,6 +218,8 @@ pub struct Status {
     pub logger: Option<LoggerStatus>,
     /// v2: null until a Bode sweep has been started.
     pub bode: Option<BodeStatus>,
+    /// v3: null unless the component tester is on.
+    pub curve: Option<CurveStatus>,
 }
 
 impl Default for Status {
@@ -225,6 +241,7 @@ impl Default for Status {
             messages: Vec::new(),
             mask: None,
             eye: None,
+            curve: None,
             logger: None,
             bode: None,
         }

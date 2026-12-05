@@ -57,6 +57,8 @@ fn main() {
             commands::get_automation,
             commands::set_remote,
             commands::set_actions,
+            commands::curve_tone,
+            commands::curve_demo,
             commands::list_setups,
             commands::save_setup,
             commands::load_setup,

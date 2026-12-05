@@ -2,7 +2,7 @@
 // screenshots, SVG export and the decoded-data table: trigger types and
 // decoder annotations.
 
-import { Ann, ANN_ERRORS, type DecoderFormat, type DecoderKind, type DecoderSettings, type Settings, type TriggerSource } from "../ipc/types";
+import { Ann, ANN_ERRORS, type CurveStatus, type DecoderFormat, type DecoderKind, type DecoderSettings, type Settings, type TriggerSource } from "../ipc/types";
 import { formatSI } from "../util/si";
 
 export function sourceName(src: TriggerSource | number): string {
@@ -365,4 +365,27 @@ export interface AnnotationContext {
 export function annotationLong(code: number, value: number, fmt: DecoderFormat, bits = 8, ctx: AnnotationContext = {}): string {
   const texts = annotationTexts(code, value, fmt, bits, ctx);
   return texts[0] ?? "";
+}
+
+/** The component tester's verdict, e.g. "Resistor 2.20 kΩ" or "Diode 0.68 V at 1.30 mA". */
+export function curveText(c: CurveStatus | null | undefined): string {
+  if (!c) return "Waiting for a trace…";
+  const v = c.value;
+  switch (c.part) {
+    case "open":
+      return "Open: no current flows";
+    case "short":
+      return "Short: no voltage across it";
+    case "resistor":
+      return v === null ? "Resistor" : `Resistor ${formatSI(v, "Ω", { sig: 3 })}`;
+    case "capacitor":
+      return v === null ? "Capacitor" : `Capacitor ${formatSI(v, "F", { sig: 3 })}`;
+    case "diode": {
+      if (v === null) return "Diode";
+      const at = c.at === null ? "" : ` at ${formatSI(c.at, "A", { sig: 3 })}`;
+      return `Diode ${formatSI(Math.abs(v), "V", { sig: 3 })}${at}${v < 0 ? ", reversed" : ""}`;
+    }
+    default:
+      return "Not a resistor, capacitor or diode";
+  }
 }

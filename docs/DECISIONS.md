@@ -298,3 +298,29 @@ setup or a capture's stored view could turn on running a shell command.
 Commands run through `sh -c`, are off by default, are skipped while the
 previous run is still going, and all actions honour a minimum interval
 of at least 0.5 s.
+
+
+## D19: The component tester's drive (engine, app)
+
+D15 has the calibration output drive the tester. On the 6022BE that is
+a unipolar 0–2 V square, which never sweeps a part through its curve: a
+resistor still draws its line (two end points joined by the edges) and
+a capacitor its charge and discharge, but a diode shows only two
+operating points and nothing reverse-biased. So the tester also takes a
+sine from the sound card's line output, played by the app (about ±1 V,
+enough to pass a silicon diode's knee behind 100–1000 Ω), or from any
+external generator. The calibration output stays the default because it
+needs no extra wiring; the panel says what it cannot show. The
+simulator's acceptance test drives the resistor, diode and capacitor
+with a sine for the textbook shapes, and also checks the resistor and
+capacitor with the calibration square.
+
+Wiring is two probes, not one with a current sense: CH1 across the
+part, CH2 on the drive side of the series resistor, current
+`(CH2 − CH1) / R`. Both probes ground to the part's grounded leg. The
+part is recognised from the trace: open or short if one voltage stays
+under 3 % of the drive; a resistor if a line through the origin fits
+(r² > 0.97); a capacitor if the voltage fits the integrated current
+(`v = q/C + b`; integrating averages the 8-bit quantisation where a
+derivative would amplify it); a diode if current flows one way only,
+after a knee, reported as the forward voltage at the peak current.

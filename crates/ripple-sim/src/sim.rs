@@ -48,6 +48,9 @@ pub enum SimCommand {
         channel: usize,
         signal: Signal,
     },
+    /// Both channels at once, starting in step (phase-locked pairs such as
+    /// [`crate::curve::curve_tracer`]).
+    SetSignals(Box<[Signal; 2]>),
     /// Connect the channel's probe to the calibration output (a 0–2 V
     /// square at the configured `cal_output` frequency) instead of its signal.
     ProbeOnCalOutput {
@@ -82,6 +85,10 @@ impl SimHandle {
 
     pub fn set_signal(&self, channel: usize, signal: Signal) -> bool {
         self.send(SimCommand::SetSignal { channel, signal })
+    }
+
+    pub fn set_signals(&self, signals: [Signal; 2]) -> bool {
+        self.send(SimCommand::SetSignals(Box::new(signals)))
     }
 
     pub fn probe_on_cal_output(&self, channel: usize, on: bool) -> bool {
@@ -212,6 +219,10 @@ impl Simulator {
         }
     }
 
+    pub fn set_signals(&mut self, signals: [Signal; 2]) {
+        self.apply(SimCommand::SetSignals(Box::new(signals)));
+    }
+
     pub fn set_signal(&mut self, channel: usize, signal: Signal) {
         self.apply(SimCommand::SetSignal { channel, signal });
     }
@@ -257,6 +268,16 @@ impl Simulator {
                 c.signal = signal;
                 if !c.on_cal {
                     c.generator.set_signal(c.signal.clone());
+                }
+                self.retune();
+            }
+            SimCommand::SetSignals(signals) => {
+                let [a, b] = *signals;
+                for (c, s) in self.channels.iter_mut().zip([a, b]) {
+                    c.signal = s;
+                    if !c.on_cal {
+                        c.generator.set_signal(c.signal.clone());
+                    }
                 }
                 self.retune();
             }

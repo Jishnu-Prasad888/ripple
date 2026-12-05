@@ -12,6 +12,7 @@ import { CalibrationWizard } from "./ui/calibration";
 import { ChangeSheet } from "./ui/changesheet";
 import { ReportSheet } from "./ui/reportsheet";
 import { AutomationSheet } from "./ui/automationsheet";
+import { CurveTone } from "./state/curvetone";
 import { SearchSheet } from "./ui/searchsheet";
 import { DecodeTable } from "./ui/decodetable";
 import { h } from "./ui/dom";
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
   const spectrogram = new SpectrogramSheet(app);
   const search = new SearchSheet(app);
   const automation = new AutomationSheet(app);
+  new CurveTone(app);
   const report = new ReportSheet(app, () => {
     const r = scope.el.getBoundingClientRect();
     return { width: r.width, height: r.height };

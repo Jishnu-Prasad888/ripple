@@ -10,6 +10,7 @@ import type {
   CalibrationStep,
   CaptureInfo,
   ChannelIndex,
+  DemoPart,
   ExportFormat,
   MeasureChannel,
   RemoteConfig,
@@ -53,6 +54,10 @@ export interface Backend {
   getAutomation(): Promise<AutomationState>;
   setRemote(remote: RemoteConfig): Promise<AutomationState>;
   setActions(actions: ActionsConfig): Promise<AutomationState>;
+  /** v3: the component tester's sound-card sine; level 0–1. */
+  curveTone(on: boolean, freq: number, level: number, device: string | null): Promise<void>;
+  /** v3: a part on the simulator's tester (demo source only); null = the demo signals. Returns its name. */
+  curveDemo(part: DemoPart | null): Promise<string>;
   listSetups(): Promise<SetupInfo[]>;
   saveSetup(name: string): Promise<void>;
   loadSetup(name: string): Promise<Settings>;

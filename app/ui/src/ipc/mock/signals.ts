@@ -6,6 +6,7 @@
 // eye diagram's source carries a PRBS, mask testing adds rare glitches, and
 // CH2 on a ×10 probe shows an over-compensated probe.
 
+import { tableAt, type CurveTables } from "./curve";
 import { pickGain } from "../defaults";
 import { ANN_DATA, ANN_ERRORS, type ChannelSettings, type DecoderSettings, type Settings } from "../types";
 import { canTraffic, i2cTraffic, necTraffic, onewireTraffic, prbsTraffic, pwmTraffic, spiTraffic, Traffic, uartTraffic, ws2812Traffic } from "./protocols";
@@ -88,6 +89,8 @@ export class SignalModel {
   glitchCh = -1;
   /** Probe compensation error per channel (see ch2Clean). */
   comp: [number, number] = [0, 0];
+  /** A component-tester demo part, replacing both channels. */
+  curve: CurveTables | null = null;
   private key = "";
 
   constructor() {
@@ -139,7 +142,7 @@ export class SignalModel {
   /** Signal at the probe tip for channel `ch` (no noise). */
   clean(ch: 0 | 1, t: number, cs: ChannelSettings): number {
     const d = this.drive[ch];
-    let v = d ? d.value(ch, t) : this.models[ch].clean(t);
+    let v = this.curve ? tableAt(ch === 0 ? this.curve.part : this.curve.drive, this.curve.hz, t) : d ? d.value(ch, t) : this.models[ch].clean(t);
     if (ch === this.glitchCh) {
       const ph = t - Math.floor(t / GLITCH_PERIOD) * GLITCH_PERIOD;
       if (ph < GLITCH_WIDTH) v += 0.6 * Math.sin((Math.PI * ph) / GLITCH_WIDTH);

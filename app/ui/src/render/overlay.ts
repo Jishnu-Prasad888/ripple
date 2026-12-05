@@ -13,6 +13,7 @@ import { FrameFlag, REF_SLOTS, type DecoderSettings, type Settings, type Status 
 import {
   annotationStyle,
   annotationTexts,
+  curveText,
   decoderBits,
   decoderColorChannel,
   decoderName,
@@ -748,6 +749,19 @@ export class Overlay {
     const d = this.dpr;
     ctx.font = this.font(11.5, false, 600);
     ctx.textAlign = "left";
+    const curve = s.analysis.curve;
+    if (curve.enabled) {
+      // Component tester: X is the part's voltage, Y its current
+      // ((CH2 − CH1) / R, scaled by CH2's V/div).
+      ctx.fillStyle = this.p.channels[0];
+      ctx.fillText(`X  V part  ${formatScale(s.channels[0].voltsPerDiv, "V")}/div`, r.x + 10 * d, r.y + 14 * d);
+      ctx.fillStyle = this.p.channels[1];
+      ctx.fillText(`Y  I  ${formatScale(s.channels[1].voltsPerDiv / curve.ohms, "A")}/div`, r.x + 10 * d, r.y + 32 * d);
+      ctx.font = this.font(13, false, 650);
+      ctx.fillStyle = this.p.text;
+      ctx.fillText(curveText(o.status.curve), r.x + 10 * d, r.y + r.h - 12 * d);
+      return;
+    }
     ctx.fillStyle = this.p.channels[0];
     ctx.fillText(`X  CH1  ${formatScale(s.channels[0].voltsPerDiv, "V")}/div`, r.x + 10 * d, r.y + 14 * d);
     ctx.fillStyle = this.p.channels[1];

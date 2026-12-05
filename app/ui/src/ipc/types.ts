@@ -161,6 +161,8 @@ export interface Status {
   eye?: { bitRate: number; ui: number } | null;
   logger?: LoggerStatus | null;
   bode?: BodeStatus | null;
+  /** v3: null unless the component tester is on. */
+  curve?: CurveStatus | null;
 }
 
 export interface LoggerStatus {
@@ -419,7 +421,42 @@ export interface AnalysisSettings {
   jitter: { enabled: boolean; source: MeasureChannel; bins: number };
   eye: { enabled: boolean; source: ChannelIndex; bitRate: number | null };
   mask: { enabled: boolean; source: ChannelIndex; reference: 0 | 1 | 2 | 3; toleranceX: number; toleranceY: number; stopOnFail: boolean };
+  /** Component tester (v3). */
+  curve: CurveSettings;
 }
+
+/** What drives the component tester's series resistor (v3). */
+export type CurveDrive = "calibration" | "sound" | "external";
+
+/**
+ * Component tester (v3): CH1 across the part, CH2 on the drive side of the
+ * series resistor `ohms`. XY plots CH1 against CH2 − CH1 (∝ current).
+ */
+export interface CurveSettings {
+  enabled: boolean;
+  /** 1 Ω – 10 MΩ. */
+  ohms: number;
+  drive: CurveDrive;
+  /** Sound-card drive: 20 Hz – 20 kHz. */
+  toneHz: number;
+  /** Sound-card drive: 0–1 of full scale. */
+  toneLevel: number;
+}
+
+export type CurvePart = "open" | "short" | "resistor" | "capacitor" | "diode" | "unknown";
+
+export interface CurveStatus {
+  part: CurvePart;
+  /** Ohms, farads, or the diode's forward voltage (negative = reversed). */
+  value: number | null;
+  /** Diode: amperes at that voltage. */
+  at: number | null;
+  vPp: number;
+  iPp: number;
+}
+
+/** Demo parts the simulator can put on the tester. */
+export type DemoPart = "resistor" | "diode" | "capacitor" | "open" | "short";
 
 export interface FftSettings {
   enabled: boolean;

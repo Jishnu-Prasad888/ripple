@@ -8,6 +8,7 @@
 
 pub mod analysis;
 pub mod autoset;
+pub mod curve;
 pub mod decimate;
 pub mod decode;
 pub mod fft;

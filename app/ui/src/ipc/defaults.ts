@@ -72,6 +72,7 @@ export function defaultSettings(): Settings {
       jitter: { enabled: false, source: 0, bins: 256 },
       eye: { enabled: false, source: 0, bitRate: null },
       mask: { enabled: false, source: 0, reference: 0, toleranceX: 0.2, toleranceY: 0.4, stopOnFail: false },
+      curve: { enabled: false, ohms: 1000, drive: "calibration", toneHz: 100, toneLevel: 0.5 },
     },
   };
 }
@@ -136,6 +137,7 @@ export function emptyStatus(): Status {
     eye: null,
     logger: null,
     bode: null,
+    curve: null,
   };
 }
 
