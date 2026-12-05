@@ -1745,7 +1745,7 @@ kbd {
 
 .pal-item.on {
   background: var(--sunken);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ch2) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .pal-title {
@@ -1755,7 +1755,7 @@ kbd {
 
 .pal-title mark {
   background: none;
-  color: var(--ch2);
+  color: var(--accent);
   font-weight: 700;
 }
 
