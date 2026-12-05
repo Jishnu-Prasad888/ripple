@@ -8,6 +8,7 @@
 
 pub mod decimate;
 pub mod fft;
+pub mod math;
 pub mod measure;
 
 /// Synthetic signals for tests, optionally quantised through the 8-bit ADC.
