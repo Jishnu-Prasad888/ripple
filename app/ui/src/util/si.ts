@@ -138,6 +138,18 @@ export function formatCount(n: number): string {
   return String(Math.round(n));
 }
 
+/** File sizes in binary units: "512 B", "3.4 MiB". */
+export function formatBytes(n: number): string {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let v = Math.max(0, n);
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[i]}`;
+}
+
 /** Sample rate: "1 MS/s", "48 kS/s". */
 export function formatRate(hz: number): string {
   return formatSI(hz, "S/s", { sig: 3, trim: true });

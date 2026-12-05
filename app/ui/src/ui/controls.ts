@@ -22,6 +22,13 @@ export function formatField(id: string, v: number): string {
   if (id === "persistence") return v < 0 ? "Infinite" : v === 0 ? "Off" : formatScale(v, "s");
   if (id === "averages" || id === "fftavg") return String(Math.round(v));
   if (id === "cutoff" || id === "calhz") return formatSI(v, "Hz", { sig: 4, trim: true });
+  if (Number.isNaN(v)) return "Auto";
+  if (id === "zoom-factor" || id === "ets") return `×${parseFloat(v.toPrecision(4))}`;
+  if (id === "decode-value") return `0x${Math.round(v).toString(16).toUpperCase().padStart(2, "0")} (${Math.round(v)})`;
+  if (id === "hbins" || id.startsWith("spibits:")) return String(Math.round(v));
+  if (id.startsWith("baud:")) return formatSI(v, "Bd", { sig: 4, trim: true });
+  if (id === "eyerate") return formatSI(v, "b/s", { sig: 4, trim: true });
+  if (id === "mask-tx" || id === "mask-ty") return `${v.toFixed(2)} div`;
   const f = field(id);
   return formatSI(v, f?.unit ?? "", { sig: 3 });
 }

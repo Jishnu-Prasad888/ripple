@@ -146,7 +146,7 @@ export const MEASURE_INFO: Record<MeasureKind, { label: string; unit: MeasureUni
   nwidth: { label: "−Width", unit: "s", title: "Negative pulse width" },
   phase: { label: "Phase", unit: "°", title: "Phase vs other channel" },
   delay: { label: "Delay", unit: "s", title: "Delay vs other channel" },
-  power: { label: "Power", unit: "W", title: "Power: mean(CH1 × CH2), CH2 as current at 1 V/A" },
+  power: { label: "Power", unit: "W", title: "Power (CH1 × CH2)" },
   overshoot: { label: "Over", unit: "%", title: "Overshoot" },
   preshoot: { label: "Pre", unit: "%", title: "Preshoot" },
   thd: { label: "THD", unit: "%", title: "Total harmonic distortion" },
