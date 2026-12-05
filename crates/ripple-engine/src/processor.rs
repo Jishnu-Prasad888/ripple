@@ -9,8 +9,8 @@ use crate::logger::{Logger, LoggerSummary, StopReason};
 use crate::render::Renderer;
 use crate::settings::{Settings, TriggerMode};
 use crate::status::{
-    Badge, BadgeLevel, BodePoint, BodeStatus, EyeStatus, History, LoggerStatus, MaskStatus,
-    RunState, Source, Status, codes,
+    Badge, BadgeLevel, BodePoint, BodeStatus, CurveStatus, EyeStatus, History, LoggerStatus,
+    MaskStatus, RunState, Source, Status, codes,
 };
 use crossbeam_channel::{Receiver, Sender};
 use ripple_core::calibration::{Calibration, VoltLut};
@@ -1003,6 +1003,16 @@ impl Processor {
             .map(|b| EyeStatus {
                 bit_rate: b,
                 ui: 1.0 / b,
+            });
+        s.curve = fi
+            .curve
+            .filter(|_| self.settings.analysis.curve.enabled)
+            .map(|c| CurveStatus {
+                part: c.part,
+                value: c.value,
+                at: c.at,
+                v_pp: c.v_pp,
+                i_pp: c.i_pp,
             });
         s.messages.clear();
         if fi.decode_error {

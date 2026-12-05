@@ -92,7 +92,12 @@ pub struct FrameInfo {
     pub ets_coverage: Option<f32>,
     /// ETS: the frame shows the interleaved record at this factor.
     pub ets_factor: Option<usize>,
+    /// Component tester: what the trace on screen looks like.
+    pub curve: Option<ripple_dsp::curve::CurveFit>,
 }
+
+/// Most samples the component tester analyses per frame.
+const CURVE_SAMPLES: usize = 1 << 16;
 
 /// Most search hits sent per frame (section 10).
 pub const MAX_SEARCH_HITS: usize = 2000;
@@ -116,6 +121,10 @@ pub struct Renderer {
     fft_out: Vec<f32>,
     averagers: [Option<WaveformAverager>; 2],
     xy: Vec<f32>,
+    /// Component tester: CH2 − CH1, and decimated copies for the fit.
+    curve_y: Vec<f32>,
+    curve_part: Vec<f32>,
+    curve_drive: Vec<f32>,
     pub references: [Option<Reference>; 2],
     stats: Vec<Stats>,
     pub measurements: Vec<MeasurementValue>,
@@ -165,6 +174,9 @@ impl Renderer {
             fft_out: Vec::new(),
             averagers: [None, None],
             xy: vec![0.0; XY_POINTS * 2],
+            curve_y: Vec::new(),
+            curve_part: Vec::new(),
+            curve_drive: Vec::new(),
             references: [None, None],
             stats: Vec::new(),
             measurements: Vec::new(),
@@ -518,15 +530,36 @@ impl Renderer {
             }
         }
 
-        // XY.
-        if settings.display.xy && rec.channels == 2 {
+        // XY; with the component tester, Y is CH2 − CH1.
+        let curve = settings.analysis.curve;
+        if (settings.display.xy || curve.enabled) && rec.channels == 2 {
             self.ensure_volts(rec, cal, settings, 0);
             self.ensure_volts(rec, cal, settings, 1);
             let r = view.range(rec.len());
             let r = r.start.max(vf)..r.end.max(vf);
-            let n = xy_decimate(&self.volts[0][r.clone()], &self.volts[1][r], &mut self.xy);
-            self.writer
-                .section(SectionKind::Xy, 0, 0, &[&self.xy[..n * 2]]);
+            let (a, b) = (&self.volts[0][r.clone()], &self.volts[1][r]);
+            if curve.enabled {
+                self.curve_y.clear();
+                self.curve_y.extend(a.iter().zip(b).map(|(v, s)| s - v));
+                // Every k-th sample, so long records stay cheap.
+                let k = a.len().div_ceil(CURVE_SAMPLES).max(1);
+                self.curve_part.clear();
+                self.curve_part.extend(a.iter().step_by(k));
+                self.curve_drive.clear();
+                self.curve_drive.extend(b.iter().step_by(k));
+                info.curve = Some(ripple_dsp::curve::analyze(
+                    &self.curve_part,
+                    &self.curve_drive,
+                    curve.ohms,
+                    k as f64 / rate,
+                ));
+            }
+            if settings.display.xy {
+                let y = if curve.enabled { &self.curve_y[..] } else { b };
+                let n = xy_decimate(a, y, &mut self.xy);
+                self.writer
+                    .section(SectionKind::Xy, 0, 0, &[&self.xy[..n * 2]]);
+            }
         }
 
         // Spectrum.

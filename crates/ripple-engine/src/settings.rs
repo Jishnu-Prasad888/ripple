@@ -617,6 +617,49 @@ pub struct AnalysisSettings {
     pub jitter: HistogramSettings,
     pub eye: EyeSettings,
     pub mask: MaskSettings,
+    /// Component tester (v3).
+    pub curve: CurveSettings,
+}
+
+/// What drives the component tester's series resistor (v3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CurveDrive {
+    /// The scope's calibration output (0–2 V square at `calOutputHz`).
+    #[default]
+    Calibration,
+    /// A sine from the sound card, started by the app.
+    Sound,
+    /// Anything else the user connects.
+    External,
+}
+
+/// Component tester (v3): the part's I–V curve in XY. CH1 is across the
+/// part, CH2 on the drive side of the series resistor `ohms`; the XY view
+/// plots CH1 against CH2 − CH1 (the resistor's voltage, ∝ current).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CurveSettings {
+    pub enabled: bool,
+    /// Series resistor, 1 Ω – 10 MΩ.
+    pub ohms: f64,
+    pub drive: CurveDrive,
+    /// Sound-card drive: 20 Hz – 20 kHz.
+    pub tone_hz: f64,
+    /// Sound-card drive: 0–1 of full scale.
+    pub tone_level: f64,
+}
+
+impl Default for CurveSettings {
+    fn default() -> Self {
+        CurveSettings {
+            enabled: false,
+            ohms: 1000.0,
+            drive: CurveDrive::Calibration,
+            tone_hz: 100.0,
+            tone_level: 0.5,
+        }
+    }
 }
 
 /// Zoom window (v2).
@@ -1087,6 +1130,9 @@ impl Settings {
         an.mask.reference = an.mask.reference.min(3);
         an.mask.tolerance_x = finite_or(an.mask.tolerance_x, 0.2).clamp(0.0, 10.0);
         an.mask.tolerance_y = finite_or(an.mask.tolerance_y, 0.4).clamp(0.0, 8.0);
+        an.curve.ohms = finite_or(an.curve.ohms, 1000.0).clamp(1.0, 10e6);
+        an.curve.tone_hz = finite_or(an.curve.tone_hz, 100.0).clamp(20.0, 20_000.0);
+        an.curve.tone_level = finite_or(an.curve.tone_level, 0.5).clamp(0.0, 1.0);
         let a = &mut self.acquisition;
         a.averages = a.averages.clamp(2, 256);
         a.sample_rate = a
