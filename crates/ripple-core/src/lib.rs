@@ -9,6 +9,7 @@ pub mod calibration;
 pub mod device;
 pub mod hw;
 pub mod stream;
+pub mod trigger;
 pub mod units;
 
 pub use calibration::{Calibration, ChannelCalibration, GainCalibration, VoltLut};
