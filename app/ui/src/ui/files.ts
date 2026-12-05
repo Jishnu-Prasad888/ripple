@@ -82,6 +82,8 @@ export async function openCaptureFlow(app: App): Promise<void> {
   if (!path) return;
   const ok = await app.run("Open", async () => {
     await app.backend.openCapture(path);
+    // The capture carries the view it was saved with.
+    app.replaceSettings(await app.backend.getSettings());
     return true;
   });
   if (ok) app.toast(`Replaying ${path.split(/[\\/]/).pop()}`, "info");
@@ -158,6 +160,7 @@ export class CapturesBrowser {
         li.querySelector("button")?.addEventListener("click", async () => {
           const ok = await this.app.run("Open", async () => {
             await this.app.backend.openCapture(c.path);
+            this.app.replaceSettings(await this.app.backend.getSettings());
             return true;
           });
           if (ok) {
