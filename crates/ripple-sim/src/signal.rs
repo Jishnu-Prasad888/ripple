@@ -38,6 +38,12 @@ pub enum Waveform {
     /// Amplitude-modulated sine: `offset + amplitude * (1 + depth * sin(2π
     /// mod_hz t)) * sin(2π frequency t)`; the peak is `amplitude * (1 + depth)`.
     AmSine { mod_hz: f64, depth: f32 },
+    /// A repeating digital pattern: `levels[k]` (0 or 1) for slot `k`, at
+    /// `rate` slots per second; 0 is `offset`, 1 is `offset + amplitude`.
+    /// `frequency` is ignored. Used for I²C and SPI bus traffic
+    /// ([`Signal::i2c`], [`Signal::spi`]): two patterns of the same length
+    /// and rate set on both channels together stay phase-locked.
+    Pattern { rate: f64, levels: Vec<u8> },
 }
 
 /// One channel's input signal, in volts at the BNC input.
@@ -52,6 +58,9 @@ pub struct Signal {
     pub offset: f32,
     /// Additive Gaussian noise, volts RMS.
     pub noise: f32,
+    /// Start phase of the periodic waveforms, degrees (applied when the
+    /// signal is set, so two channels set together keep this offset).
+    pub phase: f32,
 }
 
 impl Signal {
@@ -62,6 +71,7 @@ impl Signal {
             frequency,
             offset: 0.0,
             noise: 0.0,
+            phase: 0.0,
         }
     }
 
@@ -132,9 +142,155 @@ impl Signal {
         self
     }
 
+    /// Start phase in degrees (e.g. `Signal::sine(f, a).with_phase(90.0)`
+    /// starts at the positive peak).
+    pub fn with_phase(mut self, degrees: f32) -> Signal {
+        self.phase = degrees;
+        self
+    }
+
+    /// A repeating 0/1 pattern at `rate` slots per second.
+    pub fn pattern(rate: f64, amplitude: f32, levels: Vec<u8>) -> Signal {
+        Signal::new(Waveform::Pattern { rate, levels }, 0.0, amplitude)
+    }
+
+    /// I²C traffic, `[SCL, SDA]`, 0 V to `amplitude`: a write of `data` to
+    /// the 7-bit `address`, then a one-byte read from it (the byte read is
+    /// `!data[0]`, answered with NACK), then 8 idle clocks; repeated. Every
+    /// other byte is ACKed. SDA changes a quarter clock into the SCL low
+    /// phase, so set the two signals on both channels in the same batch of
+    /// commands to keep them phase-locked.
+    pub fn i2c(clock_hz: f64, amplitude: f32, address: u8, data: &[u8]) -> [Signal; 2] {
+        let mut b = I2cPattern::default();
+        b.idle(4);
+        b.start();
+        b.byte((address & 0x7F) << 1, false);
+        for &d in data {
+            b.byte(d, false);
+        }
+        b.stop();
+        b.idle(2);
+        b.start();
+        b.byte(((address & 0x7F) << 1) | 1, false);
+        b.byte(!data.first().copied().unwrap_or(0), true);
+        b.stop();
+        b.idle(8);
+        let rate = 4.0 * clock_hz;
+        [
+            Signal::pattern(rate, amplitude, b.scl),
+            Signal::pattern(rate, amplitude, b.sda),
+        ]
+    }
+
+    /// SPI traffic, `[CLK, DATA]`, 0 V to `amplitude`: each of `words`
+    /// (`bits` wide, MSB or LSB first) in the given mode, separated by 4
+    /// idle clock periods, then 16 idle clocks; repeated. Without chip
+    /// select the decoder frames words by idle gaps, so its gap setting must
+    /// be below 4 clock periods (and above one).
+    pub fn spi(
+        clock_hz: f64,
+        amplitude: f32,
+        cpol: bool,
+        cpha: bool,
+        bits: u32,
+        msb_first: bool,
+        words: &[u32],
+    ) -> [Signal; 2] {
+        let bits = bits.clamp(1, 32);
+        let (mut clk, mut dat) = (Vec::new(), Vec::new());
+        let mut push = |c: bool, d: bool, n: usize| {
+            for _ in 0..n {
+                clk.push(u8::from(c));
+                dat.push(u8::from(d));
+            }
+        };
+        // Two slots per clock period.
+        push(cpol, false, 8);
+        let mut last = false;
+        for &w in words {
+            for k in 0..bits {
+                let pos = if msb_first { bits - 1 - k } else { k };
+                let b = (w >> pos) & 1 == 1;
+                if cpha {
+                    push(!cpol, b, 1);
+                    push(cpol, b, 1);
+                } else {
+                    push(cpol, b, 1);
+                    push(!cpol, b, 1);
+                }
+                last = b;
+            }
+            push(cpol, last, 8);
+        }
+        push(cpol, last, 24);
+        let rate = 2.0 * clock_hz;
+        [
+            Signal::pattern(rate, amplitude, clk),
+            Signal::pattern(rate, amplitude, dat),
+        ]
+    }
+
     /// The scope's calibration output: a 0–2 V square at `hz`, 50 % duty.
     pub fn calibration_output(hz: u32) -> Signal {
         Signal::square(f64::from(hz), 1.0, 0.5).with_offset(1.0)
+    }
+}
+
+/// Builds I²C line patterns at four slots per SCL period.
+#[derive(Default)]
+struct I2cPattern {
+    scl: Vec<u8>,
+    sda: Vec<u8>,
+}
+
+impl I2cPattern {
+    fn put(&mut self, scl: bool, sda: bool, slots: usize) {
+        for _ in 0..slots {
+            self.scl.push(u8::from(scl));
+            self.sda.push(u8::from(sda));
+        }
+    }
+
+    fn sda(&self) -> bool {
+        self.sda.last().is_none_or(|&v| v == 1)
+    }
+
+    fn idle(&mut self, clocks: usize) {
+        self.put(true, true, 4 * clocks);
+    }
+
+    /// SDA falls while SCL is high, then SCL falls.
+    fn start(&mut self) {
+        if !self.sda() {
+            self.put(false, true, 1);
+        }
+        self.put(true, true, 1);
+        self.put(true, false, 1);
+        self.put(false, false, 1);
+    }
+
+    /// SDA changes a quarter into the low phase; SCL high for half a clock.
+    fn bit(&mut self, b: bool) {
+        let prev = self.sda();
+        self.put(false, prev, 1);
+        self.put(false, b, 1);
+        self.put(true, b, 2);
+    }
+
+    fn byte(&mut self, v: u8, nack: bool) {
+        for k in (0..8).rev() {
+            self.bit((v >> k) & 1 == 1);
+        }
+        self.bit(nack);
+    }
+
+    /// SDA rises while SCL is high.
+    fn stop(&mut self) {
+        let prev = self.sda();
+        self.put(false, prev, 1);
+        self.put(false, false, 1);
+        self.put(true, false, 1);
+        self.put(true, true, 1);
     }
 }
 
@@ -174,6 +330,7 @@ mod shape {
     pub const DC: u8 = 4;
     pub const NOISE: u8 = 5;
     pub const PULSE: u8 = 6;
+    /// Bit table at a fixed slot rate (UART and `Pattern`).
     pub const UART: u8 = 7;
     pub const AM: u8 = 8;
 }
@@ -252,12 +409,23 @@ impl Gen {
             Waveform::PulseTrain { .. } => shape::PULSE,
             Waveform::Uart { .. } => shape::UART,
             Waveform::AmSine { .. } => shape::AM,
+            Waveform::Pattern { .. } => shape::UART,
         };
         self.bits.clear();
-        if let Waveform::Uart { text, .. } = &signal.waveform {
-            self.bits = uart_bits(text.as_bytes());
+        match &signal.waveform {
+            Waveform::Uart { text, .. } => self.bits = uart_bits(text.as_bytes()),
+            Waveform::Pattern { levels, .. } => {
+                self.bits.extend(levels.iter().map(|&v| u8::from(v != 0)));
+            }
+            _ => {}
         }
         self.bit_pos = 0;
+        // Start every waveform at its configured phase, so channels set
+        // together have a defined phase relation.
+        self.phase = (f64::from(signal.phase).rem_euclid(360.0) / 360.0
+            * 18_446_744_073_709_551_616.0) as u64;
+        self.mod_phase = 0;
+        self.period = 0;
         self.signal = signal;
     }
 
@@ -295,8 +463,13 @@ impl Gen {
                 let start = mid.saturating_sub(width / 2).max(self.duty_thr);
                 self.glitch = (start, start.saturating_add(width));
             }
-            Waveform::Uart { baud, .. } => {
-                let per_sample = f64::from(*baud) / rate;
+            Waveform::Uart { .. } | Waveform::Pattern { .. } => {
+                let slots_per_sec = match &s.waveform {
+                    Waveform::Uart { baud, .. } => f64::from(*baud),
+                    Waveform::Pattern { rate, .. } => rate.max(0.0),
+                    _ => 0.0,
+                };
+                let per_sample = slots_per_sec / rate;
                 self.bit_inc = (per_sample * 4_294_967_296.0) as u64;
                 self.bit_wrap = (self.bits.len() as u64) << 32;
                 if self.bit_wrap > 0 {
@@ -557,6 +730,7 @@ mod tests {
             Signal::sine(1234.5, 1.0),
             Signal::uart(9600, 1.0, "hi"),
             Signal::am_sine(5000.0, 1.0, 50.0, 0.3),
+            Signal::i2c(100_000.0, 1.0, 0x50, &[1, 2])[1].clone(),
         ] {
             let mut a = Gen::new(sig.clone(), 1);
             let mut b = Gen::new(sig, 1);
@@ -570,5 +744,96 @@ mod tests {
             b.fill(&mut y, 0, 1);
             assert_eq!(x, y);
         }
+    }
+
+    /// Both channels' logic levels for a signal pair, generated in
+    /// lock-step, interleaved in uneven blocks like the simulator.
+    fn pair(sigs: [Signal; 2], rate: u32, n: usize) -> [Vec<bool>; 2] {
+        let [a, b] = sigs;
+        let mut ga = Gen::new(a, 1);
+        let mut gb = Gen::new(b, 2);
+        ga.tune(rate, 128.0, 25.0);
+        gb.tune(rate, 128.0, 25.0);
+        let mut buf = vec![0u8; 2 * n];
+        for chunk in buf.chunks_mut(2 * 777) {
+            ga.fill(chunk, 0, 2);
+            gb.fill(chunk, 1, 2);
+        }
+        let level = |k: usize| -> Vec<bool> { buf.chunks(2).map(|f| f[k] > 140).collect() };
+        [level(0), level(1)]
+    }
+
+    #[test]
+    fn i2c_traffic_is_phase_locked() {
+        // 100 kHz SCL at 1 MS/s: 10 samples per bit.
+        let sigs = Signal::i2c(100_000.0, 1.0, 0x50, &[0xA5, 0x3C]);
+        let [scl, sda] = pair(sigs, 1_000_000, 2000);
+        let (mut bytes, mut acks, mut events) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut byte, mut bits) = (0u32, 0);
+        for k in 1..scl.len() {
+            if scl[k] && scl[k - 1] && sda[k] != sda[k - 1] {
+                events.push(if sda[k] { 'P' } else { 'S' });
+                bits = 0;
+                byte = 0;
+            } else if scl[k] && !scl[k - 1] {
+                if bits < 8 {
+                    byte = (byte << 1) | u32::from(sda[k]);
+                    bits += 1;
+                } else {
+                    bytes.push(byte);
+                    acks.push(!sda[k]);
+                    bits = 0;
+                    byte = 0;
+                }
+            }
+        }
+        assert_eq!(&bytes[..5], &[0xA0, 0xA5, 0x3C, 0xA1, u32::from(!0xA5u8)]);
+        assert_eq!(&acks[..5], &[true, true, true, true, false]);
+        assert_eq!(&events[..4], &['S', 'P', 'S', 'P']);
+    }
+
+    #[test]
+    fn spi_traffic_all_modes() {
+        for mode in 0..4u8 {
+            let (cpol, cpha) = (mode & 2 != 0, mode & 1 != 0);
+            for msb in [true, false] {
+                let words = [0x5A3u32, 0x0F1, 0xFFF];
+                let sigs = Signal::spi(100_000.0, 1.0, cpol, cpha, 12, msb, &words);
+                let [clk, dat] = pair(sigs, 1_000_000, 1200);
+                // Sample on the mode's sampling edge; words of 12 bits.
+                let sample_rising = cpol == cpha;
+                let mut got = Vec::new();
+                let (mut w, mut n) = (0u32, 0);
+                for k in 1..clk.len() {
+                    if clk[k] != clk[k - 1] && clk[k] == sample_rising {
+                        let b = u32::from(dat[k]);
+                        w = if msb { (w << 1) | b } else { w | (b << n) };
+                        n += 1;
+                        if n == 12 {
+                            got.push(w);
+                            w = 0;
+                            n = 0;
+                        }
+                    }
+                }
+                assert_eq!(&got[..3], &words, "mode {mode} msb {msb}");
+                assert_eq!(clk[0], cpol, "clock idles at CPOL");
+            }
+        }
+    }
+
+    #[test]
+    fn phase_offset() {
+        let c = codes(Signal::sine(1000.0, 2.0).with_phase(90.0), 1_000_000, 10);
+        assert_eq!(c[0], 178);
+        let mut ga = Gen::new(Signal::sine(1000.0, 2.0), 1);
+        let mut gb = Gen::new(Signal::sine(1000.0, 2.0).with_phase(-90.0), 1);
+        ga.tune(1_000_000, 128.0, 25.0);
+        gb.tune(1_000_000, 128.0, 25.0);
+        let (mut x, mut y) = (vec![0u8; 2000], vec![0u8; 2000]);
+        ga.fill(&mut x, 0, 1);
+        gb.fill(&mut y, 0, 1);
+        // b lags a by a quarter period (250 samples).
+        assert_eq!(&y[250..1250], &x[..1000]);
     }
 }

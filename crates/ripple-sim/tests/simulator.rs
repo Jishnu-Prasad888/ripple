@@ -355,3 +355,40 @@ fn generation_throughput() {
     }
     assert!(slowest > 100.0, "slowest {slowest:.0} MB/s");
 }
+
+#[test]
+fn bus_traffic_pairs_stay_locked() {
+    // I²C on both channels, set through the remote handle in one batch.
+    let mut sim = unpaced();
+    let remote = sim.handle();
+    let [scl, sda] = Signal::i2c(100_000.0, 1.0, 0x21, &[0x81]);
+    remote.set_signal(0, scl);
+    remote.set_signal(1, sda);
+    sim.configure(&config(1_000_000, ChannelCount::Two, [Gain::X1; 2]))
+        .unwrap();
+    sim.start().unwrap();
+    let raw = read_n(&mut sim, 2 * 3000);
+    let (c, d): (Vec<bool>, Vec<bool>) = raw
+        .chunks_exact(2)
+        .map(|p| (p[0] > 140, p[1] > 140))
+        .unzip();
+    // Bytes clocked on SCL rising edges between a start and a stop.
+    let (mut bytes, mut byte, mut bits, mut active) = (Vec::new(), 0u32, 0, false);
+    for k in 1..c.len() {
+        if c[k] && c[k - 1] && d[k] != d[k - 1] {
+            active = !d[k];
+            bits = 0;
+            byte = 0;
+        } else if active && c[k] && !c[k - 1] {
+            if bits == 8 {
+                bytes.push(byte);
+                bits = 0;
+                byte = 0;
+            } else {
+                byte = (byte << 1) | u32::from(d[k]);
+                bits += 1;
+            }
+        }
+    }
+    assert_eq!(&bytes[..4], &[0x42, 0x81, 0x43, 0x7E]);
+}
