@@ -409,6 +409,11 @@ kbd {
   color: var(--info);
 }
 
+/* The trigger summary is words plus one level: Inter with tabular figures. */
+.sb-trig .sb-v {
+  font: 550 var(--fs-s) / 1 var(--ui);
+}
+
 .sb-history .sb-v {
   color: var(--info);
 }
@@ -561,7 +566,6 @@ kbd {
 .statusbar.fit-1 .sb-low .sb-k,
 .statusbar.fit-2 .sb-badges,
 .statusbar.fit-3 .sb-trig .sb-k,
-.statusbar.fit-3 .sb-source-text,
 .statusbar.fit-4 .sb-low,
 .statusbar.fit-5 .sb-brand span,
 .statusbar.fit-5 .sb-palette kbd {
@@ -702,7 +706,8 @@ kbd {
 
 .ms-row {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  /* One row, one column per measurement: the plot keeps its height at small windows. */
+  grid-template-columns: repeat(var(--n, 8), minmax(0, 1fr));
   flex: 1;
   min-width: 0;
 }
@@ -711,9 +716,9 @@ kbd {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  column-gap: 12px;
+  column-gap: 8px;
   row-gap: 2px;
-  padding: 7px 14px;
+  padding: 7px 12px;
   border-right: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   margin-bottom: -1px;
@@ -730,7 +735,7 @@ kbd {
 
 .ms-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   min-width: 0;
   font-size: var(--fs-m);
@@ -753,6 +758,7 @@ kbd {
   background: var(--c);
   color: #0b0c0e;
   font: 700 10.5px / 1 var(--ui);
+  align-self: center;
 }
 
 :root[data-theme="light"] .ms-ch {
@@ -768,8 +774,14 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+/* Narrow windows (MeasureStrip.fit): the name sits above its value. */
+.ms-tight .ms-cell {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .ms-tight .ms-value {
   font-size: 15px;
+  text-align: left;
 }
 
 .ms-value.na {
@@ -779,15 +791,22 @@ kbd {
 .ms-stats {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(4, auto);
+  grid-template-columns: repeat(2, auto);
   justify-content: space-between;
   gap: 0 10px;
   font: 400 10.5px / 1.4 var(--mono);
   color: var(--text-dim);
 }
 
+.ms-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ms-stack .ms-stats {
-  grid-template-columns: repeat(2, auto);
+  grid-template-columns: auto;
+  justify-content: start;
 }
 
 .ms-stat {
