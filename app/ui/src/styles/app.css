@@ -130,6 +130,12 @@ kbd {
   border-bottom: 1px solid var(--line);
   min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Everything keeps its natural width; StatusBar.fit() drops content by priority instead. */
+.statusbar > * {
+  flex: none;
 }
 
 .sb-brand {
@@ -245,8 +251,6 @@ kbd {
   display: flex;
   align-items: center;
   gap: 16px;
-  min-width: 0;
-  overflow: hidden;
 }
 
 .sb-fact,
@@ -279,8 +283,112 @@ kbd {
 .sb-badges {
   display: flex;
   gap: 6px;
-  min-width: 0;
-  overflow: hidden;
+}
+
+.sb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 8px;
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-dim);
+  font: 600 var(--fs-s) / 1 var(--mono);
+  --c: var(--text-dim);
+}
+
+.sb-chip[data-level="warn"] {
+  --c: var(--warn);
+}
+.sb-chip[data-level="error"] {
+  --c: var(--error);
+}
+
+.sb-chip[data-level="warn"],
+.sb-chip[data-level="error"] {
+  color: var(--c);
+  border-color: var(--c);
+  background: color-mix(in srgb, var(--c) 11%, transparent);
+}
+
+.sb-chip:hover {
+  background: var(--raised);
+}
+
+.sb-chip[aria-expanded="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 30%, transparent);
+}
+
+.sb-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.sb-pop {
+  position: fixed;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  max-width: 420px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  background: var(--raised);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.35);
+  animation: sb-pop-in var(--dur) var(--ease);
+}
+
+@keyframes sb-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.sb-pop-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  line-height: 1.35;
+  background: transparent;
+}
+
+.sb-pop-item.badge-info {
+  color: var(--text);
+}
+
+.sb-pop-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-1px);
+}
+
+.sb-pop-item.badge-info .sb-pop-dot {
+  background: var(--text-dim);
+}
+
+/* Fit levels, applied cumulatively by StatusBar.fit(). */
+.statusbar.fit-1 .sb-low .sb-k,
+.statusbar.fit-2 .sb-badges,
+.statusbar.fit-3 .sb-trig .sb-k,
+.statusbar.fit-3 .sb-source-text,
+.statusbar.fit-4 .sb-low,
+.statusbar.fit-5 .sb-brand span,
+.statusbar.fit-5 .sb-palette kbd {
+  display: none;
 }
 
 .badge {
@@ -1553,10 +1661,6 @@ kbd {
 }
 
 @media (max-width: 1100px) {
-  .sb-facts .sb-fact:nth-child(3),
-  .sb-source {
-    display: none;
-  }
   .ms-row {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
