@@ -233,6 +233,17 @@ function stepResponse(x: Float32Array, n: number, dt: number, L: { top: number; 
   return count ? sum / count : null;
 }
 
+/** Single periods (seconds) between rising mid-level crossings. */
+export function periods(x: Float32Array, n: number, dt: number): number[] {
+  if (n < 4) return [];
+  const L = levels(x, n);
+  if (L.max - L.min < 0.04) return [];
+  crossings(x, n, L.mid, (L.max - L.min) * 0.05, true, rise);
+  const out: number[] = [];
+  for (let i = 1; i < rise.length; i++) out.push(((rise[i] as number) - (rise[i - 1] as number)) * dt);
+  return out;
+}
+
 // ---- tone analysis (THD, SNR, SINAD, ENOB) ----
 
 export interface ToneMetrics {

@@ -62,6 +62,7 @@ export function defaultSettings(): Settings {
     decoders: [defaultDecoder(), defaultDecoder()],
     analysis: {
       histogram: { enabled: false, source: 0, bins: 256 },
+      jitter: { enabled: false, source: 0, bins: 256 },
       eye: { enabled: false, source: 0, bitRate: null },
       mask: { enabled: false, source: 0, reference: 0, toleranceX: 0.2, toleranceY: 0.4, stopOnFail: false },
     },

@@ -393,6 +393,8 @@ pub struct MaskSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct AnalysisSettings {
     pub histogram: HistogramSettings,
+    /// Timing histogram of single periods (v3); `bins` 16..=1024.
+    pub jitter: HistogramSettings,
     pub eye: EyeSettings,
     pub mask: MaskSettings,
 }
@@ -839,6 +841,8 @@ impl Settings {
         let an = &mut self.analysis;
         an.histogram.source = an.histogram.source.min(2);
         an.histogram.bins = an.histogram.bins.clamp(16, 1024);
+        an.jitter.bins = an.jitter.bins.clamp(16, 1024);
+        an.jitter.source = an.jitter.source.min(2);
         an.eye.source = an.eye.source.min(1);
         an.eye.bit_rate = an
             .eye
@@ -908,6 +912,7 @@ impl Settings {
             || (self.trigger.source == 2 && math_ch2 && !self.roll())
             || self.decoders.iter().any(|d| d.enabled && d.uses_channel(1))
             || (an.histogram.enabled && an.histogram.source == 1)
+            || (an.jitter.enabled && an.jitter.source == 1)
             || (an.eye.enabled && an.eye.source == 1)
             || (an.mask.enabled && an.mask.source == 1)
             || !self.channels[0].enabled

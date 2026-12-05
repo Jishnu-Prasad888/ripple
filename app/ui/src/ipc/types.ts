@@ -325,6 +325,8 @@ export interface DecoderSettings {
 
 export interface AnalysisSettings {
   histogram: { enabled: boolean; source: MeasureChannel; bins: number };
+  /** Timing histogram of single periods (v3). */
+  jitter: { enabled: boolean; source: MeasureChannel; bins: number };
   eye: { enabled: boolean; source: ChannelIndex; bitRate: number | null };
   mask: { enabled: boolean; source: ChannelIndex; reference: 0 | 1 | 2 | 3; toleranceX: number; toleranceY: number; stopOnFail: boolean };
 }
@@ -457,6 +459,8 @@ export const SectionKind = {
   Histogram: 6,
   Density: 7,
   ZoomTrace: 8,
+  // v3
+  PeriodHistogram: 9,
 } as const;
 export type SectionKindValue = (typeof SectionKind)[keyof typeof SectionKind];
 

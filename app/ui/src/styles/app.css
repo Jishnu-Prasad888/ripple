@@ -2496,3 +2496,64 @@ kbd {
   color: var(--text);
   border-color: color-mix(in srgb, var(--text-faint) 70%, var(--line-strong));
 }
+
+/* Plot sheets: jitter, trend, spectrogram */
+
+.sheet.plotsheet {
+  width: 560px;
+}
+
+.plot-canvas {
+  display: block;
+  width: 100%;
+  height: 220px;
+  margin-top: 6px;
+  border-radius: var(--r-s);
+}
+
+.plot-canvas.tall {
+  height: 300px;
+}
+
+.plot-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px 12px;
+  margin-top: 10px;
+}
+
+.plot-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.plot-stat span {
+  font-size: var(--fs-s);
+  color: var(--text-faint);
+}
+
+.plot-stat b {
+  font: 500 var(--fs-m) / 1.1 var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.spec-axis {
+  position: relative;
+  height: 16px;
+  margin-top: 4px;
+}
+
+.spec-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font: 500 10px / 1 var(--mono);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.spec-axis span:first-child {
+  transform: none;
+}

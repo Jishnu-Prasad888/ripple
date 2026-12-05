@@ -58,6 +58,7 @@ Then `section_count` sections, each: `kind` u8, `channel` u8, `flags` u16,
 | 6 | Histogram | `[v0, dv, n0, n1, …]`: bin `i` counts samples in `[v0 + i·dv, v0 + (i+1)·dv)` |
 | 7 | Density | eye diagram: `[w, h, t0, dt, v0, dv, c0, c1, …]`, `w·h` counts, row-major, row 0 = lowest voltage |
 | 8 | ZoomTrace | zoom window trace: `[t_start, t_step, min[columns], max[columns]]` |
+| 9 | PeriodHistogram | v3, when `analysis.jitter.enabled`: `[p0, dp, mean, rms, n0, n1, …]`; bin `i` counts single periods (s) in `[p0 + i·dp, p0 + (i+1)·dp)`; `mean` and `rms` over every period in the measurement gate. Channel = source |
 
 Channels: 0 = CH1, 1 = CH2, 2 = MATH, 3 + n = reference n (n < 4),
 10 = MASK (a Trace whose min/max are the mask's lower/upper envelope).
@@ -301,6 +302,7 @@ Codes 1, 2, 3, 16 and 21 count as errors for `decode` triggers.
 ```ts
 interface AnalysisSettings {
   histogram: { enabled: boolean; source: 0 | 1 | 2; bins: number };              // 16..1024
+  jitter: { enabled: boolean; source: 0 | 1 | 2; bins: number };                 // v3, 16..1024: section 9
   eye:       { enabled: boolean; source: 0 | 1; bitRate: number | null };        // null = auto
   mask:      { enabled: boolean; source: 0 | 1; reference: 0 | 1 | 2 | 3;
                toleranceX: number; toleranceY: number; stopOnFail: boolean };   // divisions

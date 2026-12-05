@@ -121,6 +121,7 @@ pub struct Renderer {
     ann_out: Vec<f32>,
     hist: Vec<u32>,
     hist_out: Vec<f32>,
+    periods: Vec<f64>,
     eye: Option<((usize, u8, u32, u32), EyeDiagram)>,
     eye_out: Vec<f32>,
     eye_bit_rate: Option<f64>,
@@ -168,6 +169,7 @@ impl Renderer {
             ann_out: Vec::new(),
             hist: Vec::new(),
             hist_out: Vec::new(),
+            periods: Vec::new(),
             eye: None,
             eye_out: Vec::new(),
             eye_bit_rate: None,
@@ -582,6 +584,7 @@ impl Renderer {
         self.render_decoders(rec, cal, settings, &view, &mut info);
         if measure_now {
             self.render_histogram(rec, cal, settings, &view);
+            self.render_period_histogram(rec, cal, settings, &view);
             self.render_eye(rec, cal, settings, &view, columns);
         }
         if !settings.analysis.eye.enabled {
@@ -834,6 +837,76 @@ impl Renderer {
         self.hist_out.extend(self.hist.iter().map(|&c| c as f32));
         self.writer
             .section(SectionKind::Histogram, src as u8, 0, &[&self.hist_out]);
+    }
+
+    /// Timing histogram of the single periods of the source, over the
+    /// measurement gate. Bins span mean ± max(4·rms, half the spread).
+    fn render_period_histogram(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+    ) {
+        let h = settings.analysis.jitter;
+        if !h.enabled {
+            return;
+        }
+        let src = usize::from(h.source.min(2));
+        let r = Self::gate_range(settings, view, rec.len());
+        let r = r.start.max(rec.valid_from)..r.end.max(rec.valid_from);
+        let data: &[f32] = if src == 2 {
+            if !settings.math.enabled || self.math.len() < r.end {
+                return;
+            }
+            &self.math[r]
+        } else {
+            if src >= rec.channels {
+                return;
+            }
+            self.ensure_volts(rec, cal, settings, src);
+            &self.volts[src][r]
+        };
+        self.periods.clear();
+        if let Some(lv) = measure::levels(data) {
+            let periods = &mut self.periods;
+            measure::each_period(data, view.dt, &lv, |p| periods.push(p));
+        }
+        let n = self.periods.len();
+        if n < 2 {
+            return;
+        }
+        let mean = self.periods.iter().sum::<f64>() / n as f64;
+        let rms = (self.periods.iter().map(|p| (p - mean).powi(2)).sum::<f64>() / n as f64).sqrt();
+        let (lo, hi) = self
+            .periods
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &p| {
+                (a.min(p), b.max(p))
+            });
+        // At least ±1 % of the period, so a clean clock is one bar in the middle.
+        let half = (4.0 * rms).max(0.5 * (hi - lo) * 1.05).max(0.01 * mean);
+        let bins = (h.bins as usize).clamp(16, 1024);
+        let p0 = mean - half;
+        let dp = 2.0 * half / bins as f64;
+        self.hist.clear();
+        self.hist.resize(bins, 0);
+        for &p in &self.periods {
+            let k = ((p - p0) / dp).floor();
+            if k >= 0.0 && (k as usize) < bins {
+                self.hist[k as usize] += 1;
+            }
+        }
+        self.hist_out.clear();
+        self.hist_out
+            .extend_from_slice(&[p0 as f32, dp as f32, mean as f32, rms as f32]);
+        self.hist_out.extend(self.hist.iter().map(|&c| c as f32));
+        self.writer.section(
+            SectionKind::PeriodHistogram,
+            src as u8,
+            0,
+            &[&self.hist_out],
+        );
     }
 
     /// Eye diagram folded on the (recovered) bit clock.
@@ -1175,6 +1248,28 @@ mod tests {
         s.measure_gate.t1 = -0.6e-3;
         r.render(&rec, &cal, &s, frame::flags::TRIGGERED, true);
         assert_eq!(freq(&r), None);
+    }
+
+    #[test]
+    fn period_histogram_section() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3;
+        s.display.columns = 500;
+        s.analysis.jitter.enabled = true;
+        s.analysis.jitter.bins = 64;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let mut r = Renderer::new();
+        let (bytes, _) = r.render(&rec, &Calibration::default(), &s, 0, true);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        let h = sections
+            .iter()
+            .find(|x| x.kind == SectionKind::PeriodHistogram as u8)
+            .unwrap();
+        assert_eq!(h.values.len(), 4 + 64);
+        let mean = f64::from(h.values[2]);
+        assert!((mean - 1e-3).abs() < 1e-6, "{mean}");
+        let counts: f32 = h.values[4..].iter().sum();
+        assert!(counts >= 8.0, "{counts}"); // ten periods on screen
     }
 
     #[test]

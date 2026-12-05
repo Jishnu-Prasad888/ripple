@@ -32,7 +32,7 @@ import {
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
 import { Formula, mathUses } from "../../state/formula";
-import { Fft, measure, toneMetrics, type ToneMetrics } from "./dsp";
+import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
 import { EYE_BIT_RATE, SignalModel } from "./signals";
 
 interface Rec {
@@ -526,6 +526,26 @@ export class MockBackend implements Backend {
       if (src === 2) histogram(this.mathV, cols, v0, dv, this.hist);
       else histogram(this.meas[src], this.measN, v0, dv, this.hist);
       w.section(SectionKind.Histogram, src, 0, [[v0, dv], this.hist]);
+    }
+
+    if (a.jitter.enabled) {
+      const src = a.jitter.source;
+      const ps = src === 2 ? periods(this.mathV, cols, (10 * s.timebase.secPerDiv) / cols) : periods(this.meas[src], this.measN, this.measDt);
+      if (ps.length >= 2) {
+        const n = ps.length;
+        const mean = ps.reduce((x, y) => x + y, 0) / n;
+        const rms = Math.sqrt(ps.reduce((x, p) => x + (p - mean) ** 2, 0) / n);
+        const half = Math.max(4 * rms, ((Math.max(...ps) - Math.min(...ps)) / 2) * 1.05, 0.01 * mean);
+        const bins = Math.max(16, Math.min(1024, a.jitter.bins));
+        const p0 = mean - half;
+        const dp = (2 * half) / bins;
+        const counts = new Float32Array(bins);
+        for (const p of ps) {
+          const k = Math.floor((p - p0) / dp);
+          if (k >= 0 && k < bins) counts[k] = (counts[k] as number) + 1;
+        }
+        w.section(SectionKind.PeriodHistogram, src, 0, [[p0, dp, mean, rms], counts]);
+      }
     }
 
     if (a.eye.enabled) {
