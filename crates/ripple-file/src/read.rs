@@ -26,7 +26,9 @@ pub fn load(path: impl AsRef<Path>) -> Result<Capture> {
         }
     }
     let meta = r.meta().clone();
-    Capture::new(meta, channels)
+    // The metadata exactly as stored (a file written before thumbnails
+    // existed loads without one).
+    Capture::checked(meta, channels)
 }
 
 /// Read only the metadata, with `samples_per_channel` correct. Fast for

@@ -73,4 +73,9 @@ export const ICONS = {
   wand: "M5 19L17 7|M15 5l1-2 1 2 2 1-2 1-1 2-1-2-2-1z",
   file: "M6 3h8l4 4v14H6z|M14 3v4h4",
   history: "M3 12a9 9 0 1 0 3-6.7|M3 4v4h4|M12 8v4l3 2",
+  rec: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z",
+  layers: "M12 4l9 5-9 5-9-5z|M3 14l9 5 9-5",
+  bode: "M3 4v16h18|M6 8h6c3 0 4 3 5 5s2 4 4 4",
+  vector: "M5 19L19 5|M4 15h5v5H4z|M15 4h5v5h-5z",
+  zoom: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z|M20 20l-4-4|M8 11h6|M11 8v6",
 };

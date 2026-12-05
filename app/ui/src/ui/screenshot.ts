@@ -9,6 +9,7 @@ import { mathLabel, MONO_FONT, Overlay, UI_FONT } from "../render/overlay";
 import { Renderer } from "../render/renderer";
 import { palette } from "../render/theme";
 import type { App } from "../state/app";
+import { triggerModeText, triggerSummary } from "../state/describe";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 
 export interface ScreenshotOptions {
@@ -29,7 +30,7 @@ export function renderScreenshot(app: App, cssW: number, cssH: number, opts: Scr
   glc.width = l.width;
   glc.height = l.height;
   const r = new Renderer(glc, { preserveDrawingBuffer: true });
-  r.draw({ settings: s, frame: app.frame, view: app.view, palette: p, layout: l, now: performance.now() });
+  r.draw({ settings: s, frame: app.frame, view: app.view, palette: p, layout: l, now: performance.now(), extras: app.extras });
 
   const ovc = document.createElement("canvas");
   ovc.width = l.width;
@@ -45,6 +46,9 @@ export function renderScreenshot(app: App, cssW: number, cssH: number, opts: Scr
     spectrum: r.spectrum,
     sampleAt: (ch, t) => r.sampleAt(app.frame, ch, t),
     print: true,
+    extras: app.extras,
+    mask: app.maskCounts,
+    maskFailColumns: r.maskFailColumns,
   });
 
   const d = scale;
@@ -133,7 +137,7 @@ export function renderScreenshot(app: App, cssW: number, cssH: number, opts: Scr
   if (s.math.enabled) item("M", `${mathLabel(s)} ${formatScale(s.math.voltsPerDiv, "V")}/div`, p.channels[2]);
   item("Time", `${formatScale(s.timebase.secPerDiv, "s")}/div${s.timebase.delay ? ` delay ${formatSI(s.timebase.delay, "s")}` : ""}`, p.textDim);
   item("Rate", formatRate(st.sampleRate || 0), p.textDim);
-  item("Trig", `CH${s.trigger.source + 1} ${s.trigger.edge === "rising" ? "↑" : "↓"} ${formatSI(s.trigger.level, "V", { sig: 3 })} ${s.trigger.mode}`, p.channels[s.trigger.source]);
+  item("Trig", `${triggerSummary(s)} ${triggerModeText(s)}`, s.trigger.type === "decode" ? p.textDim : p.channels[s.trigger.source]);
 
   ctx.font = font(11.5, true, 400);
   ctx.fillStyle = p.textDim;

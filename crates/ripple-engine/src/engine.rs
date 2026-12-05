@@ -2,7 +2,9 @@
 //! threads and offers a small blocking API to the app and the CLI.
 
 use crate::acquisition::{self, AcqCommand};
+use crate::bode::{BodeParams, ToneOutput};
 use crate::capture::Record;
+use crate::logger::LoggerSummary;
 use crate::processor::{
     CalStep, CalibrationResult, ProcCommand, Processor, RunAction, Sink, Snapshot,
 };
@@ -12,6 +14,7 @@ use ripple_core::calibration::Calibration;
 use ripple_core::device::{Device, DeviceError, DeviceKind};
 use ripple_core::stream;
 use ripple_file::{Capture, CaptureMeta, ChannelMeta};
+use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -102,7 +105,7 @@ impl Engine {
     /// can reconcile at once).
     pub fn apply_settings(&self, settings: Settings) -> Result<Settings> {
         let s = settings.normalized();
-        self.send(ProcCommand::Settings(s.clone()))?;
+        self.send(ProcCommand::Settings(Box::new(s.clone())))?;
         Ok(s)
     }
 
@@ -195,6 +198,49 @@ impl Engine {
             Some(s) => Ok(Some(capture_from_snapshot(&s, note, tags)?)),
             None => Ok(None),
         }
+    }
+
+    /// Start recording the full-rate raw stream to a chunked `.ripple` file
+    /// at `path`, stopping by itself once the file reaches `max_bytes`.
+    /// The device keeps streaming while recording, whatever the display is
+    /// doing, and its configuration is pinned until the recording stops.
+    pub fn logger_start(&self, path: impl Into<PathBuf>, max_bytes: Option<u64>) -> Result<()> {
+        let path = path.into();
+        self.ask(
+            |reply| ProcCommand::LoggerStart {
+                path,
+                max_bytes,
+                reply,
+            },
+            Duration::from_secs(5),
+        )?
+        .map_err(EngineError::Failed)
+    }
+
+    /// Stop recording; returns once the file is complete.
+    pub fn logger_stop(&self) -> Result<LoggerSummary> {
+        self.ask(ProcCommand::LoggerStop, Duration::from_secs(30))?
+            .map_err(EngineError::Failed)
+    }
+
+    /// Start a Bode sweep: `output` plays each tone into the device under
+    /// test and CH1, whose output goes to CH2. Progress and points arrive in
+    /// `Status.bode`; the previous configuration is restored afterwards.
+    pub fn bode_start(&self, params: BodeParams, output: Box<dyn ToneOutput>) -> Result<()> {
+        self.ask(
+            |reply| ProcCommand::BodeStart {
+                params,
+                output,
+                reply,
+            },
+            Duration::from_secs(5),
+        )?
+        .map_err(EngineError::Failed)
+    }
+
+    /// Abort a running Bode sweep (the points so far are kept).
+    pub fn bode_stop(&self) -> Result<()> {
+        self.send(ProcCommand::BodeStop)
     }
 
     pub fn shutdown(mut self) {

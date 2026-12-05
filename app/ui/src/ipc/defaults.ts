@@ -1,7 +1,19 @@
 // Default settings and client-side helpers that mirror backend rules.
 
 import { formatSI } from "../util/si";
-import type { MeasureKind, MeasureUnit, Settings, Status } from "./types";
+import type { DecoderSettings, MeasureKind, MeasureUnit, Settings, Status } from "./types";
+
+export function defaultDecoder(): DecoderSettings {
+  return {
+    enabled: false,
+    kind: "uart",
+    threshold: [null, null],
+    format: "hex",
+    uart: { channel: 0, baud: 115200, dataBits: 8, parity: "none", stopBits: 1, idleLow: false },
+    i2c: { scl: 0, sda: 1 },
+    spi: { clk: 0, data: 1, cpol: 0, cpha: 0, bits: 8, msbFirst: true, gap: 10e-6 },
+  };
+}
 
 export function defaultSettings(): Settings {
   return {
@@ -10,14 +22,29 @@ export function defaultSettings(): Settings {
       { enabled: true, voltsPerDiv: 1, offset: -2, coupling: "dc", probe: 1, invert: false },
     ],
     timebase: { secPerDiv: 200e-6, delay: 0 },
-    trigger: { mode: "auto", source: 0, edge: "rising", level: 0, hysteresis: 0.02, position: 0.5 },
-    acquisition: { mode: "normal", averages: 16, sampleRate: null, memoryDepth: null, historyBudgetMb: 256 },
+    trigger: {
+      mode: "auto",
+      type: "edge",
+      source: 0,
+      edge: "rising",
+      level: 0,
+      hysteresis: 0.02,
+      position: 0.5,
+      reject: "none",
+      pulse: { polarity: "positive", condition: "lt", t1: 1e-6, t2: 2e-6 },
+      runt: { polarity: "positive", low: 0.5, high: 1.5 },
+      timeout: { polarity: "high", time: 1e-3 },
+      slope: { edge: "rising", low: 0.2, high: 0.8, condition: "lt", time: 1e-6 },
+      decode: { lane: 0, match: "any", value: 0 },
+    },
+    acquisition: { mode: "normal", averages: 16, sampleRate: null, memoryDepth: null, historyBudgetMb: 256, etsFactor: 10 },
     display: {
       columns: 1000,
       interpolation: "sinc",
       persistence: 0,
       xy: false,
       fft: { enabled: false, source: 0, window: "hann", scale: "db", averages: 1 },
+      zoom: { enabled: false, center: 0, factor: 10 },
     },
     math: { enabled: false, op: "sub", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
     measurements: [
@@ -31,7 +58,48 @@ export function defaultSettings(): Settings {
     measureStats: false,
     calOutputHz: 1000,
     theme: "dark",
+    decoders: [defaultDecoder(), defaultDecoder()],
+    analysis: {
+      histogram: { enabled: false, source: 0, bins: 256 },
+      eye: { enabled: false, source: 0, bitRate: null },
+      mask: { enabled: false, source: 0, reference: 0, toleranceX: 0.2, toleranceY: 0.4, stopOnFail: false },
+    },
   };
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Fill `into` (a full default object) from `from`, keeping defaults where `from` lacks a key or has the wrong shape. */
+function merge(into: Record<string, unknown>, from: Record<string, unknown>): void {
+  for (const k of Object.keys(into)) {
+    const d = into[k];
+    const v = from[k];
+    if (v === undefined) continue;
+    if (isObj(d)) {
+      if (isObj(v)) merge(d, v);
+    } else if (Array.isArray(d)) {
+      if (!Array.isArray(v)) continue;
+      // Fixed-length tuples of objects (channels, decoders) merge per element;
+      // other arrays (measurements, thresholds) are taken as they are.
+      if (d.length > 0 && d.length === v.length && isObj(d[0])) d.forEach((e, i) => isObj(v[i]) && merge(e as Record<string, unknown>, v[i] as Record<string, unknown>));
+      else into[k] = v;
+    } else if (d === null || v === null || typeof v === typeof d) {
+      into[k] = v;
+    }
+  }
+}
+
+/**
+ * Settings from the engine with every missing field filled from the
+ * defaults, so a v1 engine (or an older settings file) never leaves the UI
+ * reading `undefined`.
+ */
+export function withDefaults(s: unknown): Settings {
+  const out = defaultSettings();
+  if (isObj(s)) merge(out as unknown as Record<string, unknown>, s);
+  return out;
 }
 
 export function emptyStatus(): Status {
@@ -49,6 +117,10 @@ export function emptyStatus(): Status {
     history: { count: 0, index: null },
     perf: { bufferFill: 0, lostBlocks: 0, lostBytes: 0, processingMs: 0, engineFps: 0 },
     messages: [],
+    mask: null,
+    eye: null,
+    logger: null,
+    bode: null,
   };
 }
 
@@ -74,6 +146,13 @@ export const MEASURE_INFO: Record<MeasureKind, { label: string; unit: MeasureUni
   nwidth: { label: "−Width", unit: "s", title: "Negative pulse width" },
   phase: { label: "Phase", unit: "°", title: "Phase vs other channel" },
   delay: { label: "Delay", unit: "s", title: "Delay vs other channel" },
+  power: { label: "Power", unit: "W", title: "Power (CH1 × CH2)" },
+  overshoot: { label: "Over", unit: "%", title: "Overshoot" },
+  preshoot: { label: "Pre", unit: "%", title: "Preshoot" },
+  thd: { label: "THD", unit: "%", title: "Total harmonic distortion" },
+  snr: { label: "SNR", unit: "dB", title: "Signal-to-noise ratio" },
+  sinad: { label: "SINAD", unit: "dB", title: "Signal to noise and distortion" },
+  enob: { label: "ENOB", unit: "bits", title: "Effective number of bits" },
 };
 
 /** Hardware gains of the 6022BE, most sensitive first. */

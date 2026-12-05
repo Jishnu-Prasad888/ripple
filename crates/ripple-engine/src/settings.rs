@@ -25,6 +25,10 @@ pub struct Settings {
     pub acquisition: Acquisition,
     pub display: Display,
     pub math: MathSettings,
+    /// Two protocol-decoder lanes (v2).
+    pub decoders: [DecoderSettings; 2],
+    /// Histogram, eye diagram and mask test (v2).
+    pub analysis: AnalysisSettings,
     pub measurements: Vec<MeasurementSel>,
     pub measure_stats: bool,
     pub cal_output_hz: u32,
@@ -74,15 +78,303 @@ pub enum EdgeSel {
     Falling,
 }
 
+/// Trigger type (v2). Every type except `decode` uses `level` and
+/// `hysteresis` for its crossings unless it has its own thresholds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TriggerType {
+    #[default]
+    Edge,
+    Pulse,
+    Runt,
+    Timeout,
+    Slope,
+    Decode,
+}
+
+/// Filter on the trigger path only (50 kHz).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TriggerReject {
+    #[default]
+    #[serde(rename = "none")]
+    Off,
+    /// High-frequency reject: low-pass the trigger source.
+    Hf,
+    /// Low-frequency reject: high-pass the trigger source.
+    Lf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Polarity {
+    #[default]
+    Positive,
+    Negative,
+}
+
+/// Pulse-width condition: `lt` w < t1, `gt` w > t1, `within` t1 ≤ w ≤ t2,
+/// `outside` w < t1 or w > t2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PulseCondition {
+    Lt,
+    #[default]
+    Gt,
+    Within,
+    Outside,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeCondition {
+    Lt,
+    #[default]
+    Gt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogicLevel {
+    #[default]
+    High,
+    Low,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodeMatch {
+    #[default]
+    Any,
+    Value,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PulseTrigger {
+    pub polarity: Polarity,
+    pub condition: PulseCondition,
+    /// Seconds.
+    pub t1: f64,
+    /// Seconds (`within` / `outside` only).
+    pub t2: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RuntTrigger {
+    pub polarity: Polarity,
+    /// Volts at the probe tip.
+    pub low: f64,
+    pub high: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TimeoutTrigger {
+    pub polarity: LogicLevel,
+    /// Seconds.
+    pub time: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SlopeTrigger {
+    pub edge: EdgeSel,
+    pub low: f64,
+    pub high: f64,
+    pub condition: TimeCondition,
+    pub time: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecodeTrigger {
+    pub lane: u8,
+    #[serde(rename = "match")]
+    pub match_: DecodeMatch,
+    pub value: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TriggerSettings {
     pub mode: TriggerMode,
+    /// 0 = CH1, 1 = CH2, 2 = MATH (v2).
     pub source: u8,
     pub edge: EdgeSel,
     pub level: f64,
     pub hysteresis: f64,
     pub position: f64,
+    // v2 additions.
+    #[serde(rename = "type")]
+    pub kind: TriggerType,
+    pub reject: TriggerReject,
+    pub pulse: PulseTrigger,
+    pub runt: RuntTrigger,
+    pub timeout: TimeoutTrigger,
+    pub slope: SlopeTrigger,
+    pub decode: DecodeTrigger,
+}
+
+// ----- decoders (v2) ---------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecoderKind {
+    #[default]
+    Uart,
+    I2c,
+    Spi,
+}
+
+/// How the frontend prints decoded values (frontend only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DecodeFormat {
+    #[default]
+    Hex,
+    Dec,
+    Ascii,
+    Bin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Parity {
+    #[default]
+    None,
+    Even,
+    Odd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UartSettings {
+    pub channel: u8,
+    pub baud: f64,
+    pub data_bits: u8,
+    pub parity: Parity,
+    /// 1, 1.5 or 2.
+    pub stop_bits: f64,
+    pub idle_low: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct I2cSettings {
+    pub scl: u8,
+    pub sda: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpiSettings {
+    pub clk: u8,
+    pub data: u8,
+    pub cpol: u8,
+    pub cpha: u8,
+    pub bits: u8,
+    pub msb_first: bool,
+    /// Idle gap that frames a word, seconds (no chip select on two channels).
+    pub gap: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DecoderSettings {
+    pub enabled: bool,
+    pub kind: DecoderKind,
+    /// Volts per channel; `None` = auto (midway between the levels).
+    #[serde(with = "opt_pair")]
+    pub threshold: [Option<f64>; 2],
+    pub format: DecodeFormat,
+    pub uart: UartSettings,
+    pub i2c: I2cSettings,
+    pub spi: SpiSettings,
+}
+
+impl DecoderSettings {
+    /// The channels this lane reads.
+    pub fn uses_channel(&self, ch: u8) -> bool {
+        match self.kind {
+            DecoderKind::Uart => self.uart.channel == ch,
+            DecoderKind::I2c => self.i2c.scl == ch || self.i2c.sda == ch,
+            DecoderKind::Spi => self.spi.clk == ch || self.spi.data == ch,
+        }
+    }
+}
+
+/// `[Option<f64>; 2]` as `[number | null, number | null]` in JSON and
+/// `[number | nan, …]` in TOML, whose arrays cannot hold a missing value.
+mod opt_pair {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[Option<f64>; 2], s: S) -> Result<S::Ok, S::Error> {
+        // serde_json writes a non-finite number as null; TOML writes nan.
+        let a = [v[0].unwrap_or(f64::NAN), v[1].unwrap_or(f64::NAN)];
+        serde::Serialize::serialize(&a, s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[Option<f64>; 2], D::Error> {
+        let v: [Option<f64>; 2] = Deserialize::deserialize(d)?;
+        Ok(v.map(|x| x.filter(|f| f.is_finite())))
+    }
+}
+
+// ----- analysis (v2) ---------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HistogramSettings {
+    pub enabled: bool,
+    /// 0 = CH1, 1 = CH2, 2 = MATH.
+    pub source: u8,
+    /// 16..=1024.
+    pub bins: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EyeSettings {
+    pub enabled: bool,
+    pub source: u8,
+    /// Bits per second; `None` = recovered automatically.
+    pub bit_rate: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MaskSettings {
+    pub enabled: bool,
+    pub source: u8,
+    /// Reference slot the mask is built from.
+    pub reference: u8,
+    /// Divisions.
+    pub tolerance_x: f64,
+    /// Divisions.
+    pub tolerance_y: f64,
+    pub stop_on_fail: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AnalysisSettings {
+    pub histogram: HistogramSettings,
+    pub eye: EyeSettings,
+    pub mask: MaskSettings,
+}
+
+/// Zoom window (v2).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ZoomSettings {
+    pub enabled: bool,
+    /// Seconds from the trigger.
+    pub center: f64,
+    /// 2..=1000.
+    pub factor: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -93,6 +385,8 @@ pub enum AcqMode {
     Average,
     Hires,
     Peak,
+    /// Equivalent-time sampling (v2).
+    Ets,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -103,6 +397,8 @@ pub struct Acquisition {
     pub sample_rate: Option<u32>,
     pub memory_depth: Option<u64>,
     pub history_budget_mb: u32,
+    /// ETS interleave factor, 2..=64 (v2).
+    pub ets_factor: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -123,6 +419,8 @@ pub struct Display {
     pub persistence: f64,
     pub xy: bool,
     pub fft: FftSettings,
+    /// Zoom window (v2).
+    pub zoom: ZoomSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -183,6 +481,145 @@ impl Default for TriggerSettings {
             level: 0.0,
             hysteresis: 0.05,
             position: 0.5,
+            kind: TriggerType::Edge,
+            reject: TriggerReject::Off,
+            pulse: PulseTrigger::default(),
+            runt: RuntTrigger::default(),
+            timeout: TimeoutTrigger::default(),
+            slope: SlopeTrigger::default(),
+            decode: DecodeTrigger::default(),
+        }
+    }
+}
+
+impl Default for PulseTrigger {
+    fn default() -> Self {
+        PulseTrigger {
+            polarity: Polarity::Positive,
+            condition: PulseCondition::Gt,
+            t1: 1e-6,
+            t2: 2e-6,
+        }
+    }
+}
+
+impl Default for RuntTrigger {
+    fn default() -> Self {
+        RuntTrigger {
+            polarity: Polarity::Positive,
+            low: 0.5,
+            high: 2.5,
+        }
+    }
+}
+
+impl Default for TimeoutTrigger {
+    fn default() -> Self {
+        TimeoutTrigger {
+            polarity: LogicLevel::High,
+            time: 1e-3,
+        }
+    }
+}
+
+impl Default for SlopeTrigger {
+    fn default() -> Self {
+        SlopeTrigger {
+            edge: EdgeSel::Rising,
+            low: 0.5,
+            high: 2.5,
+            condition: TimeCondition::Gt,
+            time: 1e-6,
+        }
+    }
+}
+
+impl Default for DecodeTrigger {
+    fn default() -> Self {
+        DecodeTrigger {
+            lane: 0,
+            match_: DecodeMatch::Any,
+            value: 0,
+        }
+    }
+}
+
+impl Default for UartSettings {
+    fn default() -> Self {
+        UartSettings {
+            channel: 0,
+            baud: 9600.0,
+            data_bits: 8,
+            parity: Parity::None,
+            stop_bits: 1.0,
+            idle_low: false,
+        }
+    }
+}
+
+impl Default for I2cSettings {
+    fn default() -> Self {
+        I2cSettings { scl: 0, sda: 1 }
+    }
+}
+
+impl Default for SpiSettings {
+    fn default() -> Self {
+        SpiSettings {
+            clk: 0,
+            data: 1,
+            cpol: 0,
+            cpha: 0,
+            bits: 8,
+            msb_first: true,
+            gap: 10e-6,
+        }
+    }
+}
+
+impl Default for DecoderSettings {
+    fn default() -> Self {
+        DecoderSettings {
+            enabled: false,
+            kind: DecoderKind::Uart,
+            threshold: [None, None],
+            format: DecodeFormat::Hex,
+            uart: UartSettings::default(),
+            i2c: I2cSettings::default(),
+            spi: SpiSettings::default(),
+        }
+    }
+}
+
+impl Default for HistogramSettings {
+    fn default() -> Self {
+        HistogramSettings {
+            enabled: false,
+            source: 0,
+            bins: 256,
+        }
+    }
+}
+
+impl Default for MaskSettings {
+    fn default() -> Self {
+        MaskSettings {
+            enabled: false,
+            source: 0,
+            reference: 0,
+            tolerance_x: 0.2,
+            tolerance_y: 0.4,
+            stop_on_fail: false,
+        }
+    }
+}
+
+impl Default for ZoomSettings {
+    fn default() -> Self {
+        ZoomSettings {
+            enabled: false,
+            center: 0.0,
+            factor: 10.0,
         }
     }
 }
@@ -195,6 +632,7 @@ impl Default for Acquisition {
             sample_rate: None,
             memory_depth: None,
             history_budget_mb: 256,
+            ets_factor: 10,
         }
     }
 }
@@ -219,6 +657,7 @@ impl Default for Display {
             persistence: 0.0,
             xy: false,
             fft: FftSettings::default(),
+            zoom: ZoomSettings::default(),
         }
     }
 }
@@ -256,6 +695,8 @@ impl Default for Settings {
             acquisition: Acquisition::default(),
             display: Display::default(),
             math: MathSettings::default(),
+            decoders: [DecoderSettings::default(); 2],
+            analysis: AnalysisSettings::default(),
             measurements: vec![
                 MeasurementSel {
                     kind: MeasureKind::Freq,
@@ -289,6 +730,12 @@ fn finite_or(v: f64, d: f64) -> f64 {
     if v.is_finite() { v } else { d }
 }
 
+/// Two finite thresholds, low first.
+fn ordered(a: f64, b: f64) -> (f64, f64) {
+    let (a, b) = (finite_or(a, 0.0), finite_or(b, 0.0));
+    if a <= b { (a, b) } else { (b, a) }
+}
+
 impl Settings {
     /// Clamp every field to a valid range. Idempotent.
     pub fn normalized(mut self) -> Settings {
@@ -301,10 +748,61 @@ impl Settings {
         tb.sec_per_div = finite_or(tb.sec_per_div, 1e-3).clamp(1e-8, 100.0);
         tb.delay = finite_or(tb.delay, 0.0).clamp(-1000.0, 1000.0);
         let t = &mut self.trigger;
-        t.source = t.source.min(1);
+        t.source = t.source.min(2);
         t.level = finite_or(t.level, 0.0);
         t.hysteresis = finite_or(t.hysteresis, 0.0).max(0.0);
         t.position = finite_or(t.position, 0.5).clamp(0.0, 1.0);
+        let time = |v: f64, d: f64| finite_or(v, d).clamp(1e-9, 1000.0);
+        t.pulse.t1 = time(t.pulse.t1, 1e-6);
+        t.pulse.t2 = time(t.pulse.t2, 2e-6);
+        if t.pulse.t2 < t.pulse.t1 {
+            std::mem::swap(&mut t.pulse.t1, &mut t.pulse.t2);
+        }
+        (t.runt.low, t.runt.high) = ordered(t.runt.low, t.runt.high);
+        t.timeout.time = time(t.timeout.time, 1e-3);
+        (t.slope.low, t.slope.high) = ordered(t.slope.low, t.slope.high);
+        t.slope.time = time(t.slope.time, 1e-6);
+        t.decode.lane = t.decode.lane.min(1);
+        for d in &mut self.decoders {
+            d.threshold = d.threshold.map(|x| {
+                x.filter(|v| v.is_finite())
+                    .map(|v| v.clamp(-1000.0, 1000.0))
+            });
+            let u = &mut d.uart;
+            u.channel = u.channel.min(1);
+            u.baud = finite_or(u.baud, 9600.0).clamp(1.0, 50e6);
+            u.data_bits = u.data_bits.clamp(5, 9);
+            let sb = finite_or(u.stop_bits, 1.0);
+            u.stop_bits = if sb < 1.25 {
+                1.0
+            } else if sb < 1.75 {
+                1.5
+            } else {
+                2.0
+            };
+            d.i2c.scl = d.i2c.scl.min(1);
+            d.i2c.sda = d.i2c.sda.min(1);
+            let p = &mut d.spi;
+            p.clk = p.clk.min(1);
+            p.data = p.data.min(1);
+            p.cpol = p.cpol.min(1);
+            p.cpha = p.cpha.min(1);
+            p.bits = p.bits.clamp(4, 32);
+            p.gap = finite_or(p.gap, 10e-6).clamp(1e-9, 10.0);
+        }
+        let an = &mut self.analysis;
+        an.histogram.source = an.histogram.source.min(2);
+        an.histogram.bins = an.histogram.bins.clamp(16, 1024);
+        an.eye.source = an.eye.source.min(1);
+        an.eye.bit_rate = an
+            .eye
+            .bit_rate
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .map(|r| r.clamp(1e-3, 1e9));
+        an.mask.source = an.mask.source.min(1);
+        an.mask.reference = an.mask.reference.min(3);
+        an.mask.tolerance_x = finite_or(an.mask.tolerance_x, 0.2).clamp(0.0, 10.0);
+        an.mask.tolerance_y = finite_or(an.mask.tolerance_y, 0.4).clamp(0.0, 8.0);
         let a = &mut self.acquisition;
         a.averages = a.averages.clamp(2, 256);
         a.sample_rate = a
@@ -312,11 +810,14 @@ impl Settings {
             .and_then(|hz| SampleRate::from_hz(hz).map(|r| r.hz()));
         a.memory_depth = a.memory_depth.map(|d| d.clamp(1000, 100_000_000));
         a.history_budget_mb = a.history_budget_mb.clamp(16, 16_384);
+        a.ets_factor = a.ets_factor.clamp(2, 64);
         let d = &mut self.display;
         d.columns = d.columns.clamp(64, 8192);
         d.persistence = finite_or(d.persistence, 0.0).max(-1.0);
         d.fft.source = d.fft.source.min(2);
         d.fft.averages = d.fft.averages.clamp(1, 256);
+        d.zoom.center = finite_or(d.zoom.center, 0.0).clamp(-1000.0, 1000.0);
+        d.zoom.factor = finite_or(d.zoom.factor, 10.0).clamp(2.0, 1000.0);
         let m = &mut self.math;
         m.a = m.a.min(1);
         m.b = m.b.min(1);
@@ -343,14 +844,24 @@ impl Settings {
     /// Whether CH2 has to be streamed.
     pub fn needs_ch2(&self) -> bool {
         let math_ch2 = self.math.enabled && (self.math.a == 1 || self.math.b == 1);
+        let an = &self.analysis;
         self.channels[1].enabled
             || math_ch2
             || self.display.xy
             || (self.trigger.source == 1 && !self.roll())
+            || (self.trigger.source == 2
+                && self.math.enabled
+                && (self.math.a == 1 || self.math.b == 1)
+                && !self.roll())
+            || self.decoders.iter().any(|d| d.enabled && d.uses_channel(1))
+            || (an.histogram.enabled && an.histogram.source == 1)
+            || (an.eye.enabled && an.eye.source == 1)
+            || (an.mask.enabled && an.mask.source == 1)
             || !self.channels[0].enabled
-            || self.measurements.iter().any(|m| {
-                m.channel == 1 || matches!(m.kind, MeasureKind::Phase | MeasureKind::Delay)
-            })
+            || self
+                .measurements
+                .iter()
+                .any(|m| m.channel == 1 || m.kind.is_pair())
     }
 
     /// The hardware gain for a channel: the most sensitive gain whose range
@@ -432,6 +943,127 @@ mod tests {
         assert_eq!(n.trigger.position, 1.0);
         assert_eq!(n.cal_output_hz, 32);
         assert_eq!(n.clone().normalized(), n);
+    }
+
+    /// A settings file written by v1 (before M7–M11) loads with v2 defaults.
+    #[test]
+    fn v1_json_loads_with_v2_defaults() {
+        let v1 = r#"{
+          "channels": [
+            {"enabled": true, "voltsPerDiv": 0.5, "offset": 1.0, "coupling": "dc", "probe": 10, "invert": false},
+            {"enabled": false, "voltsPerDiv": 1.0, "offset": -2.0, "coupling": "ac", "probe": 1, "invert": true}
+          ],
+          "timebase": {"secPerDiv": 0.0005, "delay": 0.0},
+          "trigger": {"mode": "normal", "source": 1, "edge": "falling", "level": 0.3, "hysteresis": 0.05, "position": 0.25},
+          "acquisition": {"mode": "average", "averages": 8, "sampleRate": null, "memoryDepth": 100000, "historyBudgetMb": 128},
+          "display": {"columns": 1200, "interpolation": "linear", "persistence": 0.5, "xy": false,
+                      "fft": {"enabled": true, "source": 2, "window": "hann", "scale": "db", "averages": 4}},
+          "math": {"enabled": false, "op": "sub", "a": 0, "b": 1, "cutoffHz": 1000.0, "voltsPerDiv": 1.0, "offset": 0.0},
+          "measurements": [{"kind": "freq", "channel": 0}],
+          "measureStats": true,
+          "calOutputHz": 1000,
+          "theme": "light"
+        }"#;
+        let s: Settings = serde_json::from_str(v1).unwrap();
+        assert_eq!(s.channels[0].probe, 10);
+        assert_eq!(s.trigger.mode, TriggerMode::Normal);
+        assert_eq!(s.trigger.position, 0.25);
+        assert_eq!(s.trigger.kind, TriggerType::Edge);
+        assert_eq!(s.trigger.reject, TriggerReject::Off);
+        assert_eq!(s.trigger.pulse, PulseTrigger::default());
+        assert_eq!(s.decoders, [DecoderSettings::default(); 2]);
+        assert_eq!(s.analysis, AnalysisSettings::default());
+        assert_eq!(s.display.zoom, ZoomSettings::default());
+        assert_eq!(s.acquisition.ets_factor, 10);
+        assert_eq!(s.acquisition.memory_depth, Some(100_000));
+        assert_eq!(s.clone().normalized().normalized(), s.clone().normalized());
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn v2_json_names_match_ipc() {
+        let mut s = Settings::default();
+        s.decoders[1].threshold = [Some(1.5), None];
+        s.acquisition.mode = AcqMode::Ets;
+        let j = serde_json::to_string(&s).unwrap();
+        for key in [
+            "\"type\":\"edge\"",
+            "\"reject\":\"none\"",
+            "\"pulse\":{\"polarity\":\"positive\",\"condition\":\"gt\",\"t1\":",
+            "\"runt\":{\"polarity\":\"positive\",\"low\":",
+            "\"timeout\":{\"polarity\":\"high\",\"time\":",
+            "\"slope\":{\"edge\":\"rising\",\"low\":",
+            "\"decode\":{\"lane\":0,\"match\":\"any\",\"value\":0}",
+            "\"threshold\":[1.5,null]",
+            "\"dataBits\":8",
+            "\"stopBits\":1.0",
+            "\"idleLow\":false",
+            "\"i2c\":{\"scl\":0,\"sda\":1}",
+            "\"msbFirst\":true",
+            "\"histogram\":{\"enabled\":false,\"source\":0,\"bins\":256}",
+            "\"bitRate\":null",
+            "\"toleranceX\":",
+            "\"stopOnFail\":false",
+            "\"zoom\":{\"enabled\":false,\"center\":0.0,\"factor\":10.0}",
+            "\"mode\":\"ets\"",
+            "\"etsFactor\":10",
+            "\"format\":\"hex\"",
+            "\"kind\":\"uart\"",
+        ] {
+            assert!(j.contains(key), "missing {key} in {j}");
+        }
+        assert_eq!(serde_json::from_str::<Settings>(&j).unwrap(), s);
+    }
+
+    #[test]
+    fn normalize_clamps_v2_ranges() {
+        let mut s = Settings::default();
+        s.trigger.source = 7;
+        s.trigger.pulse.t1 = 5e-6;
+        s.trigger.pulse.t2 = 1e-6;
+        s.trigger.runt.low = 3.0;
+        s.trigger.runt.high = 1.0;
+        s.trigger.timeout.time = -1.0;
+        s.trigger.decode.lane = 9;
+        s.decoders[0].uart.data_bits = 12;
+        s.decoders[0].uart.stop_bits = 1.6;
+        s.decoders[0].spi.bits = 1;
+        s.decoders[0].threshold = [Some(f64::INFINITY), Some(2.0)];
+        s.analysis.histogram.bins = 5000;
+        s.analysis.eye.bit_rate = Some(-3.0);
+        s.analysis.mask.reference = 9;
+        s.analysis.mask.tolerance_y = 100.0;
+        s.display.zoom.factor = 1.0;
+        s.acquisition.ets_factor = 1000;
+        let n = s.normalized();
+        assert_eq!(n.trigger.source, 2);
+        assert_eq!((n.trigger.pulse.t1, n.trigger.pulse.t2), (1e-6, 5e-6));
+        assert_eq!((n.trigger.runt.low, n.trigger.runt.high), (1.0, 3.0));
+        assert_eq!(n.trigger.timeout.time, 1e-9);
+        assert_eq!(n.trigger.decode.lane, 1);
+        assert_eq!(n.decoders[0].uart.data_bits, 9);
+        assert_eq!(n.decoders[0].uart.stop_bits, 1.5);
+        assert_eq!(n.decoders[0].spi.bits, 4);
+        assert_eq!(n.decoders[0].threshold, [None, Some(2.0)]);
+        assert_eq!(n.analysis.histogram.bins, 1024);
+        assert_eq!(n.analysis.eye.bit_rate, None);
+        assert_eq!(n.analysis.mask.reference, 3);
+        assert_eq!(n.analysis.mask.tolerance_y, 8.0);
+        assert_eq!(n.display.zoom.factor, 2.0);
+        assert_eq!(n.acquisition.ets_factor, 64);
+        assert_eq!(n.clone().normalized(), n);
+    }
+
+    #[test]
+    fn decoder_on_ch2_streams_ch2() {
+        let mut s = Settings::default();
+        s.channels[1].enabled = false;
+        s.measurements.clear();
+        assert!(!s.needs_ch2());
+        s.decoders[0].enabled = true;
+        s.decoders[0].kind = DecoderKind::I2c;
+        assert!(s.needs_ch2());
     }
 
     #[test]

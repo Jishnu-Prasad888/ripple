@@ -32,7 +32,7 @@ export interface ViewState {
   collapsed: Record<string, boolean>;
   refs: (RefInfo | null)[];
   /** Live drag feedback (draw a level line while dragging the trigger marker). */
-  dragging: null | "trigger-level" | "trigger-pos" | "offset" | "delay" | "cursor";
+  dragging: null | "trigger-level" | "trigger-pos" | "offset" | "delay" | "cursor" | "zoom-move" | "zoom-edge";
 }
 
 export const CURSOR_ORDER: CursorMode[] = ["off", "time", "volt", "track"];

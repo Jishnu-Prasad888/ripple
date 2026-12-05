@@ -7,6 +7,7 @@ use crate::format::{
     TAG_META, TAG_TAIL, encode_header, record_header,
 };
 use crate::meta::{Capture, CaptureMeta};
+use crate::thumbnail::{Thumbnail, ThumbnailBuilder};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -71,6 +72,7 @@ pub struct ChunkWriter<W: Write = BufWriter<File>> {
     compressor: zstd::bulk::Compressor<'static>,
     packed: Vec<u8>,
     index: Vec<IndexEntry>,
+    thumbs: Vec<ThumbnailBuilder>,
 }
 
 impl ChunkWriter<BufWriter<File>> {
@@ -117,6 +119,7 @@ impl<W: Write> ChunkWriter<W> {
             compressor,
             packed: Vec::new(),
             index: Vec::new(),
+            thumbs: vec![ThumbnailBuilder::new(); channels],
         };
         w.meta.format_version = crate::format::FORMAT_VERSION;
         w.meta_json = serde_json::to_vec(&w.meta)?;
@@ -131,6 +134,16 @@ impl<W: Write> ChunkWriter<W> {
     /// Metadata to be written by `finish` (edit the note, tags, trigger...).
     pub fn meta_mut(&mut self) -> &mut CaptureMeta {
         &mut self.meta
+    }
+
+    /// Previews of the samples written in chunks so far, one per channel.
+    pub fn thumbnails(&self) -> Vec<Thumbnail> {
+        self.thumbs.iter().map(ThumbnailBuilder::finish).collect()
+    }
+
+    /// Bytes written to the output so far.
+    pub fn bytes_written(&self) -> u64 {
+        self.pos
     }
 
     /// Samples per channel accepted so far (written or buffered).
@@ -206,10 +219,14 @@ impl<W: Write> ChunkWriter<W> {
     }
 
     /// Write remaining samples, the final metadata (if it changed), the
-    /// index and the tail. Returns the metadata as finally written.
+    /// index and the tail. Returns the metadata as finally written. The
+    /// metadata gets the channel thumbnails unless it already has some.
     pub fn finish(mut self) -> Result<CaptureMeta> {
         self.emit_chunk()?;
         self.meta.samples_per_channel = self.written;
+        if self.meta.thumbnail.is_none() {
+            self.meta.thumbnail = Some(self.thumbnails());
+        }
         let json = serde_json::to_vec(&self.meta)?;
         if json != self.meta_json {
             self.meta_offset = self.pos;
@@ -245,6 +262,9 @@ impl<W: Write> ChunkWriter<W> {
             }
         }
         let raw = &self.stage[..n * c];
+        for (k, t) in self.thumbs.iter_mut().enumerate() {
+            t.push(&raw[k * n..(k + 1) * n]);
+        }
         self.packed.clear();
         self.packed.reserve(zstd::compress_bound(raw.len()));
         self.compressor.compress_to_buffer(raw, &mut self.packed)?;

@@ -36,4 +36,5 @@ png = "=0.18.1"
 arboard = { version = "=3.7.0", features = ["wayland-data-control"] }
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
 tracing = "=0.1.44"
+cpal = "=0.18.2"
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }

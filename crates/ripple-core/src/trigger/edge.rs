@@ -1,15 +1,6 @@
-//! Software edge trigger on raw 8-bit samples with hysteresis and sub-sample
-//! interpolation. Works on one channel's contiguous samples; state carries
-//! across calls so blocks can be fed as they arrive.
+//! Edge trigger with hysteresis and sub-sample interpolation.
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum Edge {
-    #[default]
-    Rising,
-    Falling,
-}
+use super::{Edge, Trigger};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EdgeTrigger {
@@ -96,6 +87,16 @@ impl EdgeTrigger {
             }
         }
         out
+    }
+}
+
+impl Trigger for EdgeTrigger {
+    fn scan(&mut self, data: &[u8]) -> Option<(usize, f64)> {
+        EdgeTrigger::scan(self, data)
+    }
+
+    fn reset(&mut self) {
+        EdgeTrigger::reset(self);
     }
 }
 

@@ -12,7 +12,11 @@ export class CommandPalette {
   private results: Action[] = [];
   private index = 0;
 
-  constructor(private actions: Action[]) {
+  constructor(
+    private actions: Action[],
+    /** Entries that change at run time (saved setups). */
+    private extra: () => Action[] = () => [],
+  ) {
     this.sheet = new Sheet("Command palette", { cls: "palette" });
     this.input = h("input", {
       class: "palette-input",
@@ -74,7 +78,7 @@ export class CommandPalette {
 
   private render(): void {
     const q = this.input.value;
-    const avail = this.actions.filter((a) => !a.enabled || a.enabled());
+    const avail = [...this.actions, ...this.extra()].filter((a) => !a.enabled || a.enabled());
     const ranked = fuzzyFilter(q, avail, (a) => `${a.title} ${a.group}`).slice(0, 60);
     this.results = ranked.map((r) => r.item);
     this.list.replaceChildren(
@@ -163,10 +167,11 @@ export class ShortcutSheet {
           "dl",
           {},
           ...[
-            ["Wheel", "Time/div"],
+            ["Wheel", "Time/div (over the zoom view: zoom factor)"],
             ["Shift + wheel", "V/div of the selected channel"],
             ["Drag up / down", "Move the selected channel"],
-            ["Drag left / right", "Move the delay"],
+            ["Drag left / right", "Move the delay (in the zoom view: the zoom centre)"],
+            ["Drag the zoom region", "Move it; drag its edges to resize"],
             ["Drag T marker", "Trigger level (right edge) or position (top)"],
             ["Drag 1 / 2 marker", "Move that channel"],
             ["Double-click a value", "Type an exact number (2.5m, 10k)"],

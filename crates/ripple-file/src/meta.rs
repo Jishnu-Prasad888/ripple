@@ -2,6 +2,7 @@
 
 use crate::error::{FileError, Result};
 use crate::format::FORMAT_VERSION;
+use crate::thumbnail::Thumbnail;
 use ripple_core::{Calibration, DeviceConfig, DeviceInfo, VoltLut};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -76,6 +77,10 @@ pub struct CaptureMeta {
     /// Version of the Ripple build that wrote the file.
     #[serde(default)]
     pub app_version: String,
+    /// Preview per stored channel (added in M9; absent in older files and
+    /// in a logger file whose writer did not finish).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<Vec<Thumbnail>>,
 }
 
 impl CaptureMeta {
@@ -95,6 +100,7 @@ impl CaptureMeta {
             note: String::new(),
             tags: Vec::new(),
             app_version: String::new(),
+            thumbnail: None,
         }
     }
 
@@ -151,8 +157,22 @@ pub struct Capture {
 
 impl Capture {
     /// Build a capture, checking the channel count and lengths against
-    /// `meta`. `meta.samples_per_channel` is set from the data.
-    pub fn new(mut meta: CaptureMeta, channels: Vec<Vec<u8>>) -> Result<Capture> {
+    /// `meta`. `meta.samples_per_channel` is set from the data, and
+    /// `meta.thumbnail` computed from it unless already present.
+    pub fn new(meta: CaptureMeta, channels: Vec<Vec<u8>>) -> Result<Capture> {
+        let mut c = Capture::checked(meta, channels)?;
+        let m = &mut c.meta;
+        if m.thumbnail
+            .as_ref()
+            .is_none_or(|t| t.len() != c.channels.len())
+        {
+            m.thumbnail = Some(c.channels.iter().map(|x| Thumbnail::of(x)).collect());
+        }
+        Ok(c)
+    }
+
+    /// `new` without touching the thumbnail.
+    pub(crate) fn checked(mut meta: CaptureMeta, channels: Vec<Vec<u8>>) -> Result<Capture> {
         if channels.len() != meta.channel_count() {
             return Err(FileError::Invalid(format!(
                 "{} channel buffers for a {}-channel configuration",

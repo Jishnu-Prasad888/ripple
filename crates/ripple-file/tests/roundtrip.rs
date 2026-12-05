@@ -353,3 +353,46 @@ mod prop {
         }
     }
 }
+
+#[test]
+fn thumbnails_in_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.ripple");
+    let cap = capture(50_000);
+    save(&path, &cap).unwrap();
+    let m = read_meta(&path).unwrap();
+    let t = m.thumbnail.expect("thumbnail");
+    assert_eq!(t.len(), 2);
+    assert_eq!(t[0], ripple_file::Thumbnail::of(&cap.channels[0]));
+    assert_eq!(t[1].min.len(), ripple_file::THUMBNAIL_COLUMNS);
+
+    // A streaming writer that started without one adds it on finish.
+    let path = dir.path().join("log.ripple");
+    let mut m = cap.meta.clone();
+    m.thumbnail = None;
+    let mut w = ChunkWriter::create_with(
+        &path,
+        &m,
+        WriteOptions {
+            chunk_samples: 3000,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for block in cap.interleaved().chunks(2 * 777) {
+        w.append_interleaved(block).unwrap();
+    }
+    w.finish().unwrap();
+    let t = read_meta(&path).unwrap().thumbnail.expect("thumbnail");
+    assert_eq!(t[1], ripple_file::Thumbnail::of(&cap.channels[1]));
+
+    // Metadata without one (an older writer) still parses.
+    let json = serde_json::to_string(&cap.meta).unwrap();
+    assert!(json.contains("\"thumbnail\""));
+    let mut old = cap.meta.clone();
+    old.thumbnail = None;
+    let json = serde_json::to_string(&old).unwrap();
+    assert!(!json.contains("thumbnail"));
+    let back: CaptureMeta = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.thumbnail, None);
+}

@@ -2,16 +2,20 @@
 // real wire format) and status objects that honour the settings, so the whole
 // UI can be developed and demoed without the backend.
 
-import type { Backend } from "../backend";
+import type { Backend, SaveKind } from "../backend";
+import { formatRate } from "../../util/si";
 import { cloneSettings, defaultSettings, MAX_RATE_1CH, MAX_RATE_2CH, MEASURE_INFO, MEMORY_DEPTHS, pickGain, SAMPLE_RATES, zoomWording } from "../defaults";
 import { FrameWriter } from "../frame";
 import {
+  ANN_ERRORS,
   Chan,
   FrameFlag,
   REF_SLOTS,
   SectionKind,
   SPECTRUM_DB,
   type Badge,
+  type BodePoint,
+  type BodeRequest,
   type CalibrationResult,
   type CalibrationStep,
   type CaptureInfo,
@@ -23,10 +27,12 @@ import {
   type RunAction,
   type RunState,
   type Settings,
+  type SetupInfo,
   type Status,
 } from "../types";
-import { Fft, measure } from "./dsp";
-import { SignalModel } from "./signals";
+import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
+import { Fft, measure, toneMetrics, type ToneMetrics } from "./dsp";
+import { EYE_BIT_RATE, SignalModel } from "./signals";
 
 interface Rec {
   tTrig: number;
@@ -35,6 +41,14 @@ interface Rec {
   rate: number;
   triggered: boolean;
   channels: [ChannelSettings, ChannelSettings];
+}
+
+interface BodeState {
+  running: boolean;
+  progress: number;
+  points: BodePoint[];
+  error: string | null;
+  timer: ReturnType<typeof setInterval> | null;
 }
 
 interface StoredCapture {
@@ -81,7 +95,7 @@ export function normaliseSettings(input: Settings): Settings {
   s.timebase.delay = Math.max(-1000 * s.timebase.secPerDiv, Math.min(1000 * s.timebase.secPerDiv, s.timebase.delay || 0));
   const t = s.trigger;
   t.position = Math.min(1, Math.max(0, t.position));
-  const src = s.channels[t.source];
+  const src = s.channels[t.source === 2 ? s.math.a : t.source];
   const lim = 5 * src.probe;
   t.level = Math.min(lim, Math.max(-lim, t.level));
   t.hysteresis = Math.min(lim, Math.max(0, t.hysteresis));
@@ -105,6 +119,32 @@ export function normaliseSettings(input: Settings): Settings {
   s.math.voltsPerDiv = Math.max(1e-3, s.math.voltsPerDiv);
   s.measurements = s.measurements.slice(0, 8);
   s.calOutputHz = Math.round(Math.min(100000, Math.max(32, s.calOutputHz)));
+  // v2
+  a.etsFactor = Math.round(Math.min(64, Math.max(2, a.etsFactor || 10)));
+  const z = s.display.zoom;
+  z.factor = Math.min(1000, Math.max(2, z.factor || 10));
+  if (!Number.isFinite(z.center)) z.center = 0;
+  const p = t.pulse;
+  p.t1 = Math.max(1e-9, p.t1);
+  p.t2 = Math.max(1e-9, p.t2);
+  if (p.t2 < p.t1) [p.t1, p.t2] = [p.t2, p.t1];
+  if (t.runt.high < t.runt.low) [t.runt.low, t.runt.high] = [t.runt.high, t.runt.low];
+  if (t.slope.high < t.slope.low) [t.slope.low, t.slope.high] = [t.slope.high, t.slope.low];
+  t.timeout.time = Math.max(1e-9, t.timeout.time);
+  t.slope.time = Math.max(1e-9, t.slope.time);
+  t.decode.value = Math.max(0, Math.min(65535, Math.round(t.decode.value)));
+  for (const d of s.decoders) {
+    d.uart.baud = Math.round(Math.min(10e6, Math.max(50, d.uart.baud)));
+    d.spi.bits = Math.round(Math.min(16, Math.max(4, d.spi.bits)));
+    d.spi.gap = Math.min(1, Math.max(1e-8, d.spi.gap));
+  }
+  const an = s.analysis;
+  an.histogram.bins = Math.round(Math.min(1024, Math.max(16, an.histogram.bins)));
+  an.mask.toleranceX = Math.min(4, Math.max(0, an.mask.toleranceX));
+  an.mask.toleranceY = Math.min(4, Math.max(0, an.mask.toleranceY));
+  // The engine keeps two reference slots for masks.
+  an.mask.reference = an.mask.reference === 1 ? 1 : 0;
+  if (an.eye.bitRate !== null) an.eye.bitRate = Math.max(1, an.eye.bitRate);
   return s;
 }
 
@@ -147,6 +187,29 @@ export class MockBackend implements Backend {
   private fftOut = new Float32Array(FFT_N / 2);
   private xy = new Float32Array(2048);
   private fftKey = "";
+
+  // v2 state
+  private zMins: Float32Array[] = [];
+  private zMaxs: Float32Array[] = [];
+  private zMath = new Float32Array(0);
+  private maskLo = new Float32Array(0);
+  private maskHi = new Float32Array(0);
+  private annBuf: number[] = [];
+  private laneErrors: [number, number] = [0, 0];
+  private hist = new Float32Array(0);
+  private eye = new EyeAccumulator();
+  private eyeFilled = false;
+  private eyeStatus: { bitRate: number; ui: number } | null = null;
+  private maskActive = false;
+  private maskKey = "";
+  private maskCount = { tested: 0, failed: 0 };
+  private maskFailAt = -Infinity;
+  private logger: { path: string; bytes: number; samples: number; seconds: number; maxBytes: number | null; lastAt: number } | null = null;
+  private bode: BodeState | null = null;
+  private seeded = false;
+  private toneIn = new Float32Array(FFT_N);
+  private toneCache = new Map<number, ToneMetrics | null>();
+  private memSetups = new Map<string, { settings: Settings; modified: string }>();
 
   private measValues: MeasurementValue[] = [];
   private stats: { n: number; mean: number; m2: number; min: number; max: number }[] = [];
@@ -204,11 +267,27 @@ export class MockBackend implements Backend {
     if (this.statusDirty || now - this.lastStatusAt > 0.1) this.emitStatus(now);
   }
 
+  private etsKey = "";
+  private etsRecords = 0;
+
+  /** Fraction of ETS phase bins filled: about three records per bin. */
+  private etsFill(): number {
+    return Math.min(1, this.etsRecords / (3 * this.settings.acquisition.etsFactor));
+  }
+
   private acquire(now: number): void {
     const s = this.settings;
     const t0 = performance.now();
-    const rate = this.sampleRate();
     const spd = s.timebase.secPerDiv;
+    // ETS interleaves repetitive records to an effective rate of rate × factor.
+    // Like the engine, it sends plain records until half the phase bins are filled.
+    const etsKey = s.acquisition.mode === "ets" && spd < 0.1 ? JSON.stringify([s.acquisition.etsFactor, s.timebase, s.trigger]) : "";
+    if (etsKey !== this.etsKey) {
+      this.etsKey = etsKey;
+      this.etsRecords = 0;
+    }
+    if (etsKey) this.etsRecords++;
+    const rate = this.sampleRate() * (etsKey && this.etsFill() >= 0.5 ? s.acquisition.etsFactor : 1);
     const span = 10 * spd;
     const depth = s.acquisition.memoryDepth;
     const dur = Math.max(span, depth ? depth / rate : 0);
@@ -243,7 +322,7 @@ export class MockBackend implements Backend {
     this.rec = rec;
     this.history.push(rec);
     if (this.history.length > HISTORY_MAX) this.history.shift();
-    this.emitFrame(rec, this.state === "paused" ? FrameFlag.SINGLE | FrameFlag.PAUSED : 0);
+    this.emitFrame(rec, this.state === "paused" ? FrameFlag.SINGLE | FrameFlag.PAUSED : 0, true);
     this.processingMs = performance.now() - t0;
     this.frameTimes.push(now);
     while (this.frameTimes.length && (this.frameTimes[0] as number) < now - 1) this.frameTimes.shift();
@@ -254,12 +333,72 @@ export class MockBackend implements Backend {
     this.cols = cols;
     this.mins = [0, 1].map(() => new Float32Array(cols));
     this.maxs = [0, 1].map(() => new Float32Array(cols));
+    this.zMins = [0, 1].map(() => new Float32Array(cols));
+    this.zMaxs = [0, 1].map(() => new Float32Array(cols));
     this.mathV = new Float32Array(cols);
+    this.zMath = new Float32Array(cols);
+    this.maskLo = new Float32Array(cols);
+    this.maskHi = new Float32Array(cols);
     this.samples = new Float32Array(cols * 4);
   }
 
-  /** Render a record through the current view settings into a binary frame. */
-  private emitFrame(rec: Rec, extraFlags = 0): void {
+  /** Min/max per column of channel `ch` over columns centred at tStart + i·tStep (relative to the trigger). */
+  private renderColumns(rec: Rec, ch: 0 | 1, tStart: number, tStep: number, cols: number, mn: Float32Array, mx: Float32Array): void {
+    const cs = rec.channels[ch];
+    const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+    const rate = rec.rate;
+    const recA = rec.tTrig + rec.tBegin;
+    const recB = rec.tTrig + rec.tEnd;
+    const interp = this.settings.display.interpolation;
+    for (let i = 0; i < cols; i++) {
+      const tc = rec.tTrig + tStart + i * tStep;
+      const a = tc - tStep / 2;
+      const b = tc + tStep / 2;
+      if (b < recA || a > recB) {
+        mn[i] = NaN;
+        mx[i] = NaN;
+        continue;
+      }
+      const kA = Math.ceil(Math.max(a, recA) * rate);
+      const kB = Math.floor(Math.min(b, recB) * rate);
+      const count = kB - kA + 1;
+      if (count >= 1) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        const n = Math.min(count, SAMPLES_PER_COLUMN);
+        for (let j = 0; j < n; j++) {
+          const k = n === 1 ? kA : kA + Math.round((j * (count - 1)) / (n - 1));
+          const v = this.model.sample(ch, k, rate, cs, range);
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        mn[i] = lo;
+        mx[i] = hi;
+      } else {
+        // Zoomed in past the sample rate: interpolate between real samples.
+        const x = tc * rate;
+        const k0 = Math.floor(x);
+        const fr = x - k0;
+        const v0 = this.model.sample(ch, k0, rate, cs, range);
+        const v1 = this.model.sample(ch, k0 + 1, rate, cs, range);
+        let v: number;
+        if (interp === "sinc") {
+          const sg = cs.invert ? -1 : 1;
+          const c0 = sg * this.model.clean(ch, k0 / rate, cs);
+          const c1 = sg * this.model.clean(ch, (k0 + 1) / rate, cs);
+          const ct = sg * this.model.clean(ch, tc, cs);
+          v = ct + (v0 - c0) * (1 - fr) + (v1 - c1) * fr;
+        } else {
+          v = v0 + (v1 - v0) * fr;
+        }
+        mn[i] = v;
+        mx[i] = v;
+      }
+    }
+  }
+
+  /** Render a record through the current view settings into a binary frame. `fresh` = a new acquisition (not a re-render). */
+  private emitFrame(rec: Rec, extraFlags = 0, fresh = false): void {
     this.dirty = false;
     const s = this.settings;
     const cols = s.display.columns;
@@ -284,60 +423,20 @@ export class MockBackend implements Backend {
     const w = this.writer;
     w.begin({ flags, seq: ++this.seq, tStart, tStep, columns: cols, sampleRate: rate, recordLen: Math.round((rec.tEnd - rec.tBegin) * rate) });
 
-    const needMath = s.math.enabled;
-    const interp = s.display.interpolation;
+    const needMath = s.math.enabled || (s.analysis.histogram.enabled && s.analysis.histogram.source === 2);
+    const zoom = s.display.zoom.enabled && !roll && !s.display.xy;
+    const zSpan = span / s.display.zoom.factor;
+    const zStep = zSpan / cols;
+    const zStart = s.display.zoom.center - zSpan / 2 + zStep / 2;
+    const mask = s.analysis.mask;
     for (const ch of [0, 1] as const) {
       const cs = rec.channels[ch];
-      const used = s.channels[ch].enabled || (needMath && (s.math.a === ch || s.math.b === ch));
+      const used = s.channels[ch].enabled || (needMath && (s.math.a === ch || s.math.b === ch)) || (mask.enabled && mask.source === ch);
       if (!used) continue;
       const { range } = pickGain(cs.voltsPerDiv, cs.probe);
       const mn = this.mins[ch] as Float32Array;
       const mx = this.maxs[ch] as Float32Array;
-      for (let i = 0; i < cols; i++) {
-        const tc = rec.tTrig + tStart + i * tStep;
-        const a = tc - tStep / 2;
-        const b = tc + tStep / 2;
-        if (b < recA || a > recB) {
-          mn[i] = NaN;
-          mx[i] = NaN;
-          continue;
-        }
-        const kA = Math.ceil(Math.max(a, recA) * rate);
-        const kB = Math.floor(Math.min(b, recB) * rate);
-        const count = kB - kA + 1;
-        if (count >= 1) {
-          let lo = Infinity;
-          let hi = -Infinity;
-          const n = Math.min(count, SAMPLES_PER_COLUMN);
-          for (let j = 0; j < n; j++) {
-            const k = n === 1 ? kA : kA + Math.round((j * (count - 1)) / (n - 1));
-            const v = this.model.sample(ch, k, rate, cs, range);
-            if (v < lo) lo = v;
-            if (v > hi) hi = v;
-          }
-          mn[i] = lo;
-          mx[i] = hi;
-        } else {
-          // Zoomed in past the sample rate: interpolate between real samples.
-          const x = tc * rate;
-          const k0 = Math.floor(x);
-          const fr = x - k0;
-          const v0 = this.model.sample(ch, k0, rate, cs, range);
-          const v1 = this.model.sample(ch, k0 + 1, rate, cs, range);
-          let v: number;
-          if (interp === "sinc") {
-            const sg = cs.invert ? -1 : 1;
-            const c0 = sg * this.model.clean(ch, k0 / rate, cs);
-            const c1 = sg * this.model.clean(ch, (k0 + 1) / rate, cs);
-            const ct = sg * this.model.clean(ch, tc, cs);
-            v = ct + (v0 - c0) * (1 - fr) + (v1 - c1) * fr;
-          } else {
-            v = v0 + (v1 - v0) * fr;
-          }
-          mn[i] = v;
-          mx[i] = v;
-        }
-      }
+      this.renderColumns(rec, ch, tStart, tStep, cols, mn, mx);
       if (s.channels[ch].enabled) w.section(SectionKind.Trace, ch, 0, [mn, mx]);
 
       // Real sample points when fewer samples than columns are visible.
@@ -351,11 +450,19 @@ export class MockBackend implements Backend {
         }
         w.section(SectionKind.Samples, ch, 0, [this.samples.subarray(0, n)]);
       }
+      if (zoom && (s.channels[ch].enabled || (s.math.enabled && (s.math.a === ch || s.math.b === ch)))) {
+        this.renderColumns(rec, ch, zStart, zStep, cols, this.zMins[ch] as Float32Array, this.zMaxs[ch] as Float32Array);
+        if (s.channels[ch].enabled) w.section(SectionKind.ZoomTrace, ch, 0, [[zStart, zStep], this.zMins[ch] as Float32Array, this.zMaxs[ch] as Float32Array]);
+      }
     }
 
     if (needMath) {
-      this.computeMath(cols, tStep);
-      w.section(SectionKind.Trace, Chan.MATH, 0, [this.mathV, this.mathV]);
+      this.computeMath(cols, tStep, this.mins, this.maxs, this.mathV);
+      if (s.math.enabled) w.section(SectionKind.Trace, Chan.MATH, 0, [this.mathV, this.mathV]);
+      if (zoom && s.math.enabled) {
+        this.computeMath(cols, zStep, this.zMins, this.zMaxs, this.zMath);
+        w.section(SectionKind.ZoomTrace, Chan.MATH, 0, [[zStart, zStep], this.zMath, this.zMath]);
+      }
     }
 
     for (let slot = 0; slot < REF_SLOTS; slot++) {
@@ -378,20 +485,96 @@ export class MockBackend implements Backend {
     }
 
     if (s.display.fft.enabled) this.writeSpectrum(w, rec, cols, tStep);
-
-    this.computeMeasurements(cols, tStep);
+    this.writeAnalysis(w, rec, cols, fresh);
+    this.computeMeasurements(cols, tStep, rec);
 
     const buf = w.finish();
     this.onFrame?.(buf);
   }
 
-  private computeMath(cols: number, dt: number): void {
+  /** Decoder annotations, histogram, eye density and the mask envelope. */
+  private writeAnalysis(w: FrameWriter, rec: Rec, cols: number, fresh: boolean): void {
+    const s = this.settings;
+    const a = s.analysis;
+    // Decoders: report what the traffic generator sent within the record.
+    this.laneErrors = [0, 0];
+    s.decoders.forEach((d, lane) => {
+      const tr = this.model.lanes[lane as 0 | 1];
+      if (!d.enabled || !tr) return;
+      const out = this.annBuf;
+      out.length = 0;
+      tr.itemsIn(rec.tTrig + rec.tBegin, rec.tTrig + rec.tEnd, rec.tTrig, out, 4096);
+      for (let i = 2; i < out.length; i += 4) if (ANN_ERRORS.includes(out[i] as number)) this.laneErrors[lane as 0 | 1]++;
+      w.section(SectionKind.Annotations, lane, 0, [out]);
+    });
+
+    if (a.histogram.enabled) {
+      const src = a.histogram.source;
+      const { vpd, offset } = src === 2 ? { vpd: s.math.voltsPerDiv, offset: s.math.offset } : { vpd: s.channels[src].voltsPerDiv, offset: s.channels[src].offset };
+      const bins = Math.max(16, Math.min(1024, a.histogram.bins));
+      if (this.hist.length !== bins) this.hist = new Float32Array(bins);
+      const v0 = -4 * vpd - offset;
+      const dv = (8 * vpd) / bins;
+      if (src === 2) histogram(this.mathV, cols, v0, dv, this.hist);
+      else histogram(this.meas[src], this.measN, v0, dv, this.hist);
+      w.section(SectionKind.Histogram, src, 0, [[v0, dv], this.hist]);
+    }
+
+    if (a.eye.enabled) {
+      const src = a.eye.source;
+      const cs = rec.channels[src];
+      const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+      const bitRate = a.eye.bitRate ?? EYE_BIT_RATE;
+      const ui = 1 / bitRate;
+      const vpd = s.channels[src].voltsPerDiv;
+      const v0 = -4 * vpd - s.channels[src].offset;
+      const dv = (8 * vpd) / this.eye.h;
+      // Contract: w = min(columns, 512), h = 256.
+      this.eye.reset(Math.min(cols, 512), JSON.stringify([a.eye, s.channels[src], s.timebase]));
+      if (fresh || !this.eyeFilled) {
+        this.eyeFilled = true;
+        const n = Math.min(Math.round((rec.tEnd - rec.tBegin) * rec.rate), 40000);
+        const dt = (rec.tEnd - rec.tBegin) / n;
+        const t0 = rec.tTrig + rec.tBegin;
+        // The PRBS starts at a bit boundary at absolute 0, so bit centres are at ui/2:
+        // 0 UI is the sampling point, crossings fall at ±0.5 UI.
+        this.eye.add((i) => this.model.sample(src, Math.round((t0 + i * dt) * rec.rate), rec.rate, cs, range), n, t0, dt, ui / 2 + this.model.crossingDelay(src as 0 | 1), ui, v0, dv);
+      }
+      w.section(SectionKind.Density, src, 0, [[this.eye.w, this.eye.h, -ui, (2 * ui) / this.eye.w, v0, dv], this.eye.counts]);
+      this.eyeStatus = { bitRate, ui };
+    } else {
+      this.eyeStatus = null;
+      this.eyeFilled = false;
+    }
+
+    this.maskActive = false;
+    if (a.mask.enabled) {
+      const ref = this.refs[a.mask.reference];
+      const src = a.mask.source;
+      if (ref && ref.length === cols * 2) {
+        this.maskActive = true;
+        const vpd = s.channels[src].voltsPerDiv;
+        maskEnvelope(ref, cols, a.mask.toleranceY * vpd, (a.mask.toleranceX * cols) / 10, this.maskLo, this.maskHi);
+        w.section(SectionKind.Trace, Chan.MASK, 0, [this.maskLo, this.maskHi]);
+        if (fresh && this.live) {
+          this.maskCount.tested++;
+          const fail = maskFails(this.mins[src] as Float32Array, this.maxs[src] as Float32Array, this.maskLo, this.maskHi, cols);
+          if (fail) {
+            this.maskCount.failed++;
+            this.maskFailAt = performance.now();
+            if (a.mask.stopOnFail) this.state = "stopped";
+          }
+        }
+      }
+    }
+  }
+
+  private computeMath(cols: number, dt: number, mins: Float32Array[], maxs: Float32Array[], out: Float32Array): void {
     const m = this.settings.math;
-    const A = this.mins[m.a] as Float32Array;
-    const Amx = this.maxs[m.a] as Float32Array;
-    const B = this.mins[m.b] as Float32Array;
-    const Bmx = this.maxs[m.b] as Float32Array;
-    const out = this.mathV;
+    const A = mins[m.a] as Float32Array;
+    const Amx = maxs[m.a] as Float32Array;
+    const B = mins[m.b] as Float32Array;
+    const Bmx = maxs[m.b] as Float32Array;
     const alpha = 1 - Math.exp(-2 * Math.PI * m.cutoffHz * dt);
     let acc = 0;
     let lp = NaN;
@@ -482,7 +665,22 @@ export class MockBackend implements Backend {
     w.section(SectionKind.Spectrum, f.source, db ? SPECTRUM_DB : 0, [[0, 1 / (FFT_N * fdt)], this.fftOut]);
   }
 
-  private computeMeasurements(cols: number, colDt: number): void {
+  /** THD/SNR/SINAD/ENOB of a channel over a deeper stretch of the record (eight screens), once per record. */
+  private tone(ch: 0 | 1, rec: Rec): ToneMetrics | null {
+    if (this.toneCache.has(ch)) return this.toneCache.get(ch) ?? null;
+    const cs = rec.channels[ch];
+    const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+    const span = 8 * 10 * this.settings.timebase.secPerDiv;
+    const fdt = Math.max(1 / rec.rate, span / FFT_N);
+    const t0 = rec.tTrig + rec.tBegin;
+    for (let i = 0; i < FFT_N; i++) this.toneIn[i] = this.model.sample(ch, Math.round((t0 + i * fdt) * rec.rate), rec.rate, cs, range);
+    const m = toneMetrics(this.toneIn, FFT_N);
+    this.toneCache.set(ch, m);
+    return m;
+  }
+
+  private computeMeasurements(cols: number, colDt: number, rec: Rec): void {
+    this.toneCache.clear();
     const s = this.settings;
     const key = JSON.stringify([s.measurements, s.channels, s.timebase, s.trigger, s.math]);
     if (key !== this.statsKey) {
@@ -491,7 +689,13 @@ export class MockBackend implements Backend {
     }
     this.measValues = s.measurements.map((m, i) => {
       let value: number | null;
-      if (m.channel === 2) {
+      if (m.kind === "power") {
+        // mean(v1 · v2), CH2 read as a current at 1 V/A; the channel is ignored.
+        value = s.channels[0].enabled && s.channels[1].enabled ? measure("power", this.meas[0], this.measN, this.measDt, this.meas[1]) : null;
+      } else if (m.kind === "thd" || m.kind === "snr" || m.kind === "sinad" || m.kind === "enob") {
+        const tm = m.channel === 2 || !s.channels[m.channel].enabled ? null : this.tone(m.channel, rec);
+        value = tm ? tm[m.kind] : null;
+      } else if (m.channel === 2) {
         value = s.math.enabled ? measure(m.kind, this.mathV, cols, colDt) : null;
       } else {
         const other = this.meas[m.channel === 0 ? 1 : 0];
@@ -541,6 +745,8 @@ export class MockBackend implements Backend {
       if (req !== null && s.channels[1].enabled && req > MAX_RATE_2CH) messages.push({ level: "warn", code: "rate-limited", text: "Two-channel rate cap: 15 MS/s" });
     }
     const rate = this.rec?.rate ?? this.sampleRate();
+    if (!this.hardware) this.v2Badges(messages, now);
+    const lg = this.logger;
     const status: Status = {
       state: this.hardware ? "disconnected" : this.state,
       source: this.hardware
@@ -565,8 +771,57 @@ export class MockBackend implements Backend {
         engineFps: this.live ? this.frameTimes.length : 0,
       },
       messages,
+      mask: this.maskActive ? { ...this.maskCount } : null,
+      eye: this.eyeStatus,
+      logger: lg ? { path: lg.path, bytes: lg.bytes, samples: lg.samples, seconds: lg.seconds } : null,
+      bode: this.bode ? { running: this.bode.running, progress: this.bode.progress, points: [...this.bode.points], error: this.bode.error } : null,
     };
     this.onStatus?.(status);
+  }
+
+  /** ETS, mask, logger and decoder notices; also advances the mock logger. */
+  private v2Badges(messages: Badge[], now: number): void {
+    const s = this.settings;
+    if (s.acquisition.mode === "ets") {
+      const f = s.acquisition.etsFactor;
+      const fill = Math.round(this.etsFill() * 100);
+      messages.push({
+        level: "info",
+        code: "ets",
+        text: fill < 100 ? `ETS ×${f}: filling phase bins, ${fill} %` : `ETS ×${f}: repetitive signals only, ${formatRate(this.sampleRate() * f)} effective`,
+      });
+    }
+    if (this.maskActive && this.maskCount.failed > 0) {
+      const recent = performance.now() - this.maskFailAt < 2000;
+      messages.push({ level: recent ? "error" : "warn", code: "mask-fail", text: `Mask: ${this.maskCount.failed} of ${this.maskCount.tested} records failed` });
+    }
+    const errs = this.laneErrors;
+    for (const lane of [0, 1] as const) {
+      if (errs[lane] > 0 && s.decoders[lane].enabled) {
+        const d = s.decoders[lane];
+        const n = errs[lane];
+        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${d.kind === "i2c" ? "I²C" : d.kind.toUpperCase()}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
+      }
+    }
+    const lg = this.logger;
+    if (lg) {
+      const dt = Math.max(0, now - lg.lastAt);
+      lg.lastAt = now;
+      if (this.live && !this.file) {
+        const chans = s.channels[1].enabled ? 2 : 1;
+        const r = this.sampleRate();
+        lg.samples += r * dt;
+        lg.bytes += r * dt * chans;
+        lg.seconds += dt;
+      }
+      if (lg.maxBytes !== null && lg.bytes >= lg.maxBytes) {
+        lg.bytes = lg.maxBytes;
+        this.logger = null;
+        messages.push({ level: "info", code: "logger", text: "Logger stopped at its size limit" });
+        return;
+      }
+      messages.push({ level: "info", code: "logger", text: `Logging to ${lg.path}` });
+    }
   }
 
   private changed(): void {
@@ -583,7 +838,13 @@ export class MockBackend implements Backend {
 
   async applySettings(settings: Settings): Promise<Settings> {
     this.settings = normaliseSettings(settings);
-    this.model.calHz = this.settings.calOutputHz;
+    this.model.configure(this.settings);
+    const mk = JSON.stringify([this.settings.analysis.mask, this.settings.channels, this.settings.timebase]);
+    if (mk !== this.maskKey) {
+      // The engine restarts the count when the test changes.
+      this.maskKey = mk;
+      this.maskCount = { tested: 0, failed: 0 };
+    }
     if (this.state === "single-armed" && this.settings.trigger.mode !== "single") this.state = "running";
     this.changed();
     // Let a live acquisition pick the change up immediately.
@@ -671,6 +932,7 @@ export class MockBackend implements Backend {
       sampleRate: this.rec.rate,
       recordLength: Math.round((this.rec.tEnd - this.rec.tBegin) * this.rec.rate),
       channels: this.settings.channels[1].enabled ? 2 : 1,
+      thumbnail: this.thumbnail(this.rec, this.settings.channels[1].enabled ? 2 : 1),
     };
     this.captures.unshift({ info, rec: structuredClone(this.rec) });
     await sleep(80);
@@ -762,24 +1024,56 @@ export class MockBackend implements Backend {
 
   private seedCaptures(): void {
     const base = { tTrig: 1000.000123, tBegin: -1e-3, tEnd: 1e-3, rate: 15e6, triggered: true, channels: structuredClone(this.settings.channels) };
-    const mk = (name: string, daysAgo: number, note: string, tags: string[], rate: number): StoredCapture => ({
-      info: {
-        path: `~/Documents/Ripple/${name}`,
-        name,
-        timestamp: new Date(Date.now() - daysAgo * 86400e3).toISOString(),
-        note,
-        tags,
-        sampleRate: rate,
-        recordLength: 30000,
-        channels: 2,
-      },
-      rec: { ...base, rate },
-    });
+    const mk = (name: string, daysAgo: number, note: string, tags: string[], rate: number, half: number): StoredCapture => {
+      const rec = { ...base, rate, tBegin: -half, tEnd: half };
+      return {
+        info: {
+          path: `~/Documents/Ripple/${name}`,
+          name,
+          timestamp: new Date(Date.now() - daysAgo * 86400e3).toISOString(),
+          note,
+          tags,
+          sampleRate: rate,
+          recordLength: Math.round(2 * half * rate),
+          channels: 2,
+          thumbnail: this.thumbnail(rec, 2),
+        },
+        rec,
+      };
+    };
     this.captures.push(
-      mk("ripple_2026-12-04_22-41-07.ripple", 1, "Cal output after probe compensation", ["probe", "cal"], 15e6),
-      mk("ripple_2026-12-02_18-03-55.ripple", 3, "PWM ringing on the motor driver gate", ["pwm", "ringing"], 10e6),
-      mk("ripple_2026-11-28_09-12-30.ripple", 7, "", [], 1e6),
+      mk("ripple_2026-12-04_22-41-07.ripple", 1, "Cal output after probe compensation", ["probe", "cal"], 15e6, 1e-3),
+      mk("ripple_2026-12-02_18-03-55.ripple", 3, "PWM ringing on the motor driver gate", ["pwm", "ringing"], 10e6, 0.3e-3),
+      mk("ripple_2026-11-28_09-12-30.ripple", 7, "", [], 1e6, 4e-3),
     );
+  }
+
+  /** 160 columns of raw ADC codes per channel (0..255, 128 = 0 V), as stored in a capture's metadata. */
+  private thumbnail(rec: Rec, channels: number): { min: number[]; max: number[] }[] {
+    const cols = 160;
+    const out: { min: number[]; max: number[] }[] = [];
+    for (let ch = 0; ch < channels; ch++) {
+      const cs = rec.channels[ch as 0 | 1];
+      const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+      const min: number[] = [];
+      const max: number[] = [];
+      const t0 = rec.tTrig + rec.tBegin;
+      const dt = (rec.tEnd - rec.tBegin) / cols;
+      for (let i = 0; i < cols; i++) {
+        let lo = 255;
+        let hi = 0;
+        for (let j = 0; j < 12; j++) {
+          const v = this.model.sample(ch as 0 | 1, Math.round((t0 + (i + j / 12) * dt) * rec.rate), rec.rate, cs, range);
+          const code = Math.max(0, Math.min(255, Math.round(128 + (v / cs.probe / range) * 128)));
+          lo = Math.min(lo, code);
+          hi = Math.max(hi, code);
+        }
+        min.push(lo);
+        max.push(hi);
+      }
+      out.push({ min, max });
+    }
+    return out;
   }
 
   async saveScreenshot(pngBase64: string, copy: boolean): Promise<string> {
@@ -842,6 +1136,139 @@ export class MockBackend implements Backend {
     this.changed();
   }
 
+  // ---- v2 commands ----
+
+  async saveSvg(svg: string, path: string | null): Promise<string> {
+    const name = path?.split(/[\\/]/).pop() ?? `ripple_${stamp()}.svg`;
+    downloadBlob(new Blob([svg], { type: "image/svg+xml" }), name);
+    return path ?? `Downloads/${name}`;
+  }
+
+  private setupStore(): Map<string, { settings: Settings; modified: string }> {
+    try {
+      const raw = localStorage.getItem("ripple.mock.setups");
+      if (raw) return new Map(Object.entries(JSON.parse(raw) as Record<string, { settings: Settings; modified: string }>));
+    } catch {
+      // No localStorage (tests): keep setups in memory.
+    }
+    if (this.memSetups.size === 0 && !this.seeded) this.seedSetups();
+    return this.memSetups;
+  }
+
+  private seedSetups(): void {
+    this.seeded = true;
+    const uart = cloneSettings(this.settings);
+    uart.channels[0] = { ...uart.channels[0], enabled: true, voltsPerDiv: 1, offset: -1.6 };
+    uart.channels[1] = { ...uart.channels[1], enabled: false };
+    uart.timebase = { secPerDiv: 200e-6, delay: 0 };
+    uart.trigger = { ...uart.trigger, level: 1.6, position: 0.1 };
+    uart.decoders[0] = { ...uart.decoders[0], enabled: true, kind: "uart", format: "ascii" };
+    this.memSetups.set("UART 115200 on CH1", { settings: uart, modified: new Date(Date.now() - 2 * 86400e3).toISOString() });
+    const cal = cloneSettings(this.settings);
+    cal.channels[1] = { ...cal.channels[1], probe: 10, voltsPerDiv: 10, offset: -20 };
+    this.memSetups.set("Probe compensation", { settings: cal, modified: new Date(Date.now() - 9 * 86400e3).toISOString() });
+  }
+
+  private storeSetups(m: Map<string, { settings: Settings; modified: string }>): void {
+    this.memSetups = m;
+    try {
+      localStorage.setItem("ripple.mock.setups", JSON.stringify(Object.fromEntries(m)));
+    } catch {
+      // In memory only.
+    }
+  }
+
+  async listSetups(): Promise<SetupInfo[]> {
+    await sleep(10);
+    return [...this.setupStore()].map(([name, v]) => ({ name, modified: v.modified })).sort((a, b) => b.modified.localeCompare(a.modified));
+  }
+
+  async saveSetup(name: string): Promise<void> {
+    const n = name.trim();
+    if (!n) throw new Error("a setup needs a name");
+    if (/[\\/:*?"<>|]/.test(n)) throw new Error('a setup name cannot contain / \\ : * ? " < > |');
+    const m = this.setupStore();
+    const st = cloneSettings(this.settings);
+    // Not part of a setup: the plot width and the theme belong to this window.
+    delete (st as Partial<Settings>).theme;
+    delete (st.display as Partial<Settings["display"]>).columns;
+    m.set(n, { settings: st, modified: new Date().toISOString() });
+    this.storeSetups(m);
+    await sleep(20);
+  }
+
+  async loadSetup(name: string): Promise<Settings> {
+    const v = this.setupStore().get(name);
+    if (!v) throw new Error(`no setup named "${name}"`);
+    const st = { ...cloneSettings(this.settings), ...structuredClone(v.settings) } as Settings;
+    st.display = { ...st.display, columns: this.settings.display.columns };
+    st.theme = this.settings.theme;
+    return this.applySettings(st);
+  }
+
+  async deleteSetup(name: string): Promise<void> {
+    const m = this.setupStore();
+    if (!m.delete(name)) throw new Error(`no setup named "${name}"`);
+    this.storeSetups(m);
+  }
+
+  async loggerStart(path: string | null, maxBytes: number | null): Promise<string> {
+    if (this.logger) throw new Error("the logger is already running");
+    if (this.file) throw new Error("close the capture first: the logger records the live stream");
+    const p = path ?? `~/Documents/Ripple/ripple_log_${stamp()}.ripple`;
+    this.logger = { path: p, bytes: 0, samples: 0, seconds: 0, maxBytes, lastAt: this.clock() };
+    this.statusDirty = true;
+    return p;
+  }
+
+  async loggerStop(): Promise<void> {
+    this.logger = null;
+    this.statusDirty = true;
+  }
+
+  async listAudioOutputs(): Promise<string[]> {
+    await sleep(20);
+    return ["Built-in Audio Analog Stereo", "USB Audio CODEC", "HDMI / DisplayPort 1"];
+  }
+
+  async bodeStart(req: BodeRequest): Promise<void> {
+    if (this.bode?.timer) clearInterval(this.bode.timer);
+    if (!(req.startHz > 0) || !(req.stopHz > req.startHz)) throw new Error("the stop frequency must be above the start frequency");
+    const n = Math.max(2, Math.min(500, Math.round(req.points)));
+    const b: BodeState = { running: true, progress: 0, points: [], error: null, timer: null };
+    this.bode = b;
+    // The demo device under test: an RC low-pass, R = 1 kΩ, C = 100 nF (fc ≈ 1.59 kHz).
+    const fc = 1 / (2 * Math.PI * 1e3 * 100e-9);
+    let i = 0;
+    const finish = (error: string | null) => {
+      b.running = false;
+      b.error = error;
+      if (b.timer) clearInterval(b.timer);
+      b.timer = null;
+      this.statusDirty = true;
+    };
+    b.timer = setInterval(() => {
+      const f = req.startHz * Math.pow(req.stopHz / req.startHz, i / (n - 1));
+      // The demo sound card runs at 48 kHz: useful up to 0.4 × that.
+      if (f > 19.2e3) return finish("Stopped at 19.2 kHz: the sound card's output ends at 0.4 × its 48 kHz rate");
+      const x = f / fc;
+      const jitter = Math.sin(i * 12.9898) * 0.04;
+      b.points.push({ freq: f, gainDb: -10 * Math.log10(1 + x * x) + jitter / Math.max(0.05, req.amplitude), phaseDeg: (-Math.atan(x) * 180) / Math.PI + jitter * 3 });
+      i++;
+      b.progress = i / n;
+      this.statusDirty = true;
+      if (i >= n) finish(null);
+    }, 90);
+  }
+
+  async bodeStop(): Promise<void> {
+    if (!this.bode) return;
+    if (this.bode.timer) clearInterval(this.bode.timer);
+    this.bode.timer = null;
+    this.bode.running = false;
+    this.statusDirty = true;
+  }
+
   pickOpenCapture(): Promise<string | null> {
     return new Promise((resolve) => {
       const input = document.createElement("input");
@@ -853,8 +1280,8 @@ export class MockBackend implements Backend {
     });
   }
 
-  async pickSavePath(kind: ExportFormat | "ripple", defaultName: string): Promise<string | null> {
-    const ext = kind === "ripple" ? "ripple" : kind;
+  async pickSavePath(kind: SaveKind, defaultName: string): Promise<string | null> {
+    const ext = kind;
     return defaultName.endsWith(`.${ext}`) ? defaultName : `${defaultName}.${ext}`;
   }
 }

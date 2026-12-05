@@ -5,6 +5,10 @@
 //! All numbers little-endian. A frame is a 64-byte header followed by
 //! `section_count` sections. Each section is an 8-byte header (`kind` u8,
 //! `channel` u8, `flags` u16, `count` u32) followed by `count` f32 values.
+//!
+//! Section kinds 5–8 and channel 10 (MASK) were added for M7–M11 ("v2" in
+//! `docs/IPC.md`). They are additive: a decoder skips kinds it does not know
+//! (every section carries its own length), so `VERSION` stays 1.
 
 pub const MAGIC: u32 = 0x464C_5052; // "RPLF" read as LE bytes: R P L F
 pub const VERSION: u16 = 1;
@@ -39,6 +43,36 @@ pub enum SectionKind {
     /// Actual sample points when fewer samples than columns are visible:
     /// `[t0, v0, t1, v1, …]` (seconds relative to trigger, volts).
     Samples = 4,
+    /// Decoder output for lane `channel` (0 or 1): tuples
+    /// `[t0, t1, code, value]`, seconds from the trigger; codes in
+    /// [`annotation`].
+    Annotations = 5,
+    /// Voltage histogram: `[v0, dv, n0, n1, …]`; bin `i` counts samples in
+    /// `[v0 + i·dv, v0 + (i+1)·dv)`.
+    Histogram = 6,
+    /// Eye-diagram density: `[w, h, t0, dt, v0, dv, c0, c1, …]` with `w·h`
+    /// counts, row-major, row 0 = lowest voltage.
+    Density = 7,
+    /// Zoom-window trace: `[t_start, t_step, min[columns], max[columns]]`
+    /// (seconds from the trigger to the centre of column 0, seconds per
+    /// column, volts).
+    ZoomTrace = 8,
+}
+
+impl SectionKind {
+    pub fn from_u8(v: u8) -> Option<SectionKind> {
+        Some(match v {
+            1 => SectionKind::Trace,
+            2 => SectionKind::Spectrum,
+            3 => SectionKind::Xy,
+            4 => SectionKind::Samples,
+            5 => SectionKind::Annotations,
+            6 => SectionKind::Histogram,
+            7 => SectionKind::Density,
+            8 => SectionKind::ZoomTrace,
+            _ => return None,
+        })
+    }
 }
 
 /// Section `channel` values.
@@ -48,6 +82,75 @@ pub mod channel {
     pub const MATH: u8 = 2;
     /// Reference waveforms are `REF_BASE + n`.
     pub const REF_BASE: u8 = 3;
+    /// Mask envelope: a Trace whose min/max are the lower/upper limit.
+    pub const MASK: u8 = 10;
+}
+
+/// Annotation codes (`SectionKind::Annotations`, `docs/IPC.md`).
+pub mod annotation {
+    pub const UART_DATA: u32 = 0;
+    pub const UART_FRAMING_ERROR: u32 = 1;
+    pub const UART_PARITY_ERROR: u32 = 2;
+    pub const UART_BREAK: u32 = 3;
+    pub const I2C_START: u32 = 10;
+    pub const I2C_REPEATED_START: u32 = 11;
+    pub const I2C_STOP: u32 = 12;
+    /// Value: `addr7 << 1 | rw`.
+    pub const I2C_ADDRESS: u32 = 13;
+    pub const I2C_DATA: u32 = 14;
+    pub const I2C_ACK: u32 = 15;
+    pub const I2C_NACK: u32 = 16;
+    pub const SPI_DATA: u32 = 20;
+    /// Value: the bits read so far.
+    pub const SPI_INCOMPLETE: u32 = 21;
+
+    /// Codes that count as errors for `decode` triggers and the
+    /// `decode-error` badge.
+    pub fn is_error(code: u32) -> bool {
+        matches!(
+            code,
+            UART_FRAMING_ERROR | UART_PARITY_ERROR | UART_BREAK | I2C_NACK | SPI_INCOMPLETE
+        )
+    }
+
+    /// Codes that carry a data value (matched by `decode` triggers with
+    /// `match: "value"`).
+    pub fn is_data(code: u32) -> bool {
+        matches!(code, UART_DATA | I2C_ADDRESS | I2C_DATA | SPI_DATA)
+    }
+}
+
+/// One decoded item, as carried in an `Annotations` section.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Annotation {
+    /// Seconds from the trigger.
+    pub t0: f64,
+    pub t1: f64,
+    pub code: u32,
+    pub value: u32,
+}
+
+impl Annotation {
+    /// The four f32 values of the wire format. Codes and values up to 2^24
+    /// are exact in an f32.
+    pub fn to_f32(&self) -> [f32; 4] {
+        [
+            self.t0 as f32,
+            self.t1 as f32,
+            self.code as f32,
+            self.value as f32,
+        ]
+    }
+
+    /// Parse the values of an `Annotations` section.
+    pub fn parse(values: &[f32]) -> impl Iterator<Item = Annotation> + '_ {
+        values.chunks_exact(4).map(|c| Annotation {
+            t0: f64::from(c[0]),
+            t1: f64::from(c[1]),
+            code: c[2] as u32,
+            value: c[3] as u32,
+        })
+    }
 }
 
 /// Spectrum section flag: values are dB.
@@ -210,5 +313,59 @@ mod tests {
         assert_eq!(s[0].values, vec![0.0, 1.0, 2.0, 0.5, 1.5, 2.5]);
         assert_eq!(s[1].flags, SPECTRUM_DB);
         assert!(decode(&bytes[..bytes.len() - 1]).is_none());
+    }
+
+    #[test]
+    fn v2_sections_roundtrip() {
+        let h = FrameHeader {
+            columns: 2,
+            ..FrameHeader::default()
+        };
+        let mut w = FrameWriter::new();
+        w.begin(&h);
+        let ann = Annotation {
+            t0: -1e-3,
+            t1: -0.9e-3,
+            code: annotation::I2C_ADDRESS,
+            value: 0x51 << 1 | 1,
+        };
+        w.section(SectionKind::Annotations, 1, 0, &[&ann.to_f32()]);
+        w.section(SectionKind::Histogram, 0, 0, &[&[-1.0, 0.5, 3.0, 4.0]]);
+        w.section(
+            SectionKind::Density,
+            0,
+            0,
+            &[&[1.0, 2.0, -1.0, 1.0, 0.0, 1.0, 5.0, 6.0]],
+        );
+        w.section(
+            SectionKind::ZoomTrace,
+            channel::MATH,
+            0,
+            &[&[-1e-6, 1e-7], &[0.0, 1.0], &[0.5, 1.5]],
+        );
+        w.section(SectionKind::Trace, channel::MASK, 0, &[&[0.0; 4]]);
+        let bytes = w.finish().to_vec();
+        let (_, s) = decode(&bytes).unwrap();
+        let kinds: Vec<_> = s.iter().map(|x| SectionKind::from_u8(x.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                Some(SectionKind::Annotations),
+                Some(SectionKind::Histogram),
+                Some(SectionKind::Density),
+                Some(SectionKind::ZoomTrace),
+                Some(SectionKind::Trace),
+            ]
+        );
+        assert_eq!(s[4].channel, 10);
+        let parsed: Vec<_> = Annotation::parse(&s[0].values).collect();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].code, 13);
+        assert_eq!(parsed[0].value, 0xA3);
+        assert!((parsed[0].t0 + 1e-3).abs() < 1e-9);
+        assert_eq!(s[3].values.len(), 6);
+        assert!(annotation::is_error(annotation::I2C_NACK));
+        assert!(!annotation::is_error(annotation::I2C_ACK));
+        assert!(SectionKind::from_u8(9).is_none());
     }
 }

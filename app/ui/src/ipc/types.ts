@@ -43,7 +43,15 @@ export type MeasureKind =
   | "pwidth"
   | "nwidth"
   | "phase"
-  | "delay";
+  | "delay"
+  // v2
+  | "power"
+  | "overshoot"
+  | "preshoot"
+  | "thd"
+  | "snr"
+  | "sinad"
+  | "enob";
 
 export const MEASURE_KINDS: readonly MeasureKind[] = [
   "vpp",
@@ -63,9 +71,16 @@ export const MEASURE_KINDS: readonly MeasureKind[] = [
   "nwidth",
   "phase",
   "delay",
+  "overshoot",
+  "preshoot",
+  "power",
+  "thd",
+  "snr",
+  "sinad",
+  "enob",
 ];
 
-export type MeasureUnit = "V" | "s" | "Hz" | "%" | "°" | "W";
+export type MeasureUnit = "V" | "s" | "Hz" | "%" | "°" | "W" | "dB" | "bits";
 
 export interface MeasureStats {
   min: number;
@@ -94,7 +109,12 @@ export type BadgeCode =
   | "no-device"
   | "uncalibrated"
   | "file-replay"
-  | "rate-limited";
+  | "rate-limited"
+  // v2
+  | "ets"
+  | "mask-fail"
+  | "logger"
+  | "decode-error";
 
 export interface Badge {
   level: BadgeLevel;
@@ -125,6 +145,31 @@ export interface Status {
   history: { count: number; index: number | null };
   perf: PerfInfo;
   messages: Badge[];
+  // v2 (absent from a v1 engine; treat undefined like null)
+  mask?: { tested: number; failed: number } | null;
+  eye?: { bitRate: number; ui: number } | null;
+  logger?: LoggerStatus | null;
+  bode?: BodeStatus | null;
+}
+
+export interface LoggerStatus {
+  path: string;
+  bytes: number;
+  samples: number;
+  seconds: number;
+}
+
+export interface BodePoint {
+  freq: number;
+  gainDb: number;
+  phaseDeg: number;
+}
+
+export interface BodeStatus {
+  running: boolean;
+  progress: number;
+  points: BodePoint[];
+  error: string | null;
 }
 
 export type Coupling = "dc" | "ac";
@@ -141,7 +186,7 @@ export interface ChannelSettings {
 
 export type TriggerMode = "auto" | "normal" | "single";
 export type TriggerEdge = "rising" | "falling";
-export type AcquisitionMode = "normal" | "average" | "hires" | "peak";
+export type AcquisitionMode = "normal" | "average" | "hires" | "peak" | "ets";
 export type Interpolation = "sinc" | "linear" | "dots";
 export type FftWindow = "hann" | "hamming" | "blackman" | "flattop" | "rect";
 export type FftScale = "db" | "linear";
@@ -156,13 +201,58 @@ export type MathOp =
   | "highpass";
 export type Theme = "dark" | "light";
 
+/** 0 CH1, 1 CH2, 2 MATH. */
+export type TriggerSource = 0 | 1 | 2;
+export type TriggerType = "edge" | "pulse" | "runt" | "timeout" | "slope" | "decode";
+export type TriggerReject = "none" | "hf" | "lf";
+export type Polarity = "positive" | "negative";
+
+export interface PulseTrigger {
+  polarity: Polarity;
+  condition: "lt" | "gt" | "within" | "outside";
+  t1: number;
+  t2: number;
+}
+
+export interface RuntTrigger {
+  polarity: Polarity;
+  low: number;
+  high: number;
+}
+
+export interface TimeoutTrigger {
+  polarity: "high" | "low";
+  time: number;
+}
+
+export interface SlopeTrigger {
+  edge: TriggerEdge;
+  low: number;
+  high: number;
+  condition: "lt" | "gt";
+  time: number;
+}
+
+export interface DecodeTrigger {
+  lane: 0 | 1;
+  match: "any" | "value" | "error";
+  value: number;
+}
+
 export interface TriggerSettings {
   mode: TriggerMode;
-  source: ChannelIndex;
+  type: TriggerType;
+  source: TriggerSource;
   edge: TriggerEdge;
   level: number;
   hysteresis: number;
   position: number;
+  reject: TriggerReject;
+  pulse: PulseTrigger;
+  runt: RuntTrigger;
+  timeout: TimeoutTrigger;
+  slope: SlopeTrigger;
+  decode: DecodeTrigger;
 }
 
 export interface AcquisitionSettings {
@@ -171,6 +261,62 @@ export interface AcquisitionSettings {
   sampleRate: number | null;
   memoryDepth: number | null;
   historyBudgetMb: number;
+  /** ETS interleave factor, 2..64. */
+  etsFactor: number;
+}
+
+export interface ZoomSettings {
+  enabled: boolean;
+  /** Seconds from the trigger. */
+  center: number;
+  /** 2..1000. */
+  factor: number;
+}
+
+export type DecoderKind = "uart" | "i2c" | "spi";
+export type DecoderFormat = "hex" | "dec" | "ascii" | "bin";
+
+export interface UartSettings {
+  channel: ChannelIndex;
+  baud: number;
+  dataBits: 5 | 6 | 7 | 8 | 9;
+  parity: "none" | "even" | "odd";
+  stopBits: 1 | 1.5 | 2;
+  idleLow: boolean;
+}
+
+export interface I2cSettings {
+  scl: ChannelIndex;
+  sda: ChannelIndex;
+}
+
+export interface SpiSettings {
+  clk: ChannelIndex;
+  data: ChannelIndex;
+  cpol: 0 | 1;
+  cpha: 0 | 1;
+  bits: number;
+  msbFirst: boolean;
+  /** Idle gap (seconds) that frames a word: there is no chip select. */
+  gap: number;
+}
+
+export interface DecoderSettings {
+  enabled: boolean;
+  kind: DecoderKind;
+  /** Volts per channel; null = auto (midway between levels). */
+  threshold: [number | null, number | null];
+  /** Frontend only. */
+  format: DecoderFormat;
+  uart: UartSettings;
+  i2c: I2cSettings;
+  spi: SpiSettings;
+}
+
+export interface AnalysisSettings {
+  histogram: { enabled: boolean; source: MeasureChannel; bins: number };
+  eye: { enabled: boolean; source: ChannelIndex; bitRate: number | null };
+  mask: { enabled: boolean; source: ChannelIndex; reference: 0 | 1 | 2 | 3; toleranceX: number; toleranceY: number; stopOnFail: boolean };
 }
 
 export interface FftSettings {
@@ -187,6 +333,7 @@ export interface DisplaySettings {
   persistence: number;
   xy: boolean;
   fft: FftSettings;
+  zoom: ZoomSettings;
 }
 
 export interface MathSettings {
@@ -215,6 +362,8 @@ export interface Settings {
   measureStats: boolean;
   calOutputHz: number;
   theme: Theme;
+  decoders: [DecoderSettings, DecoderSettings];
+  analysis: AnalysisSettings;
 }
 
 export type RunAction = "run" | "stop" | "single" | "toggle_pause";
@@ -229,6 +378,21 @@ export interface CaptureInfo {
   sampleRate: number;
   recordLength: number;
   channels: number;
+  /** v2: one entry per channel, 160 columns of raw ADC codes (0..255, 128 = 0 V). */
+  thumbnail?: { min: number[]; max: number[] }[];
+}
+
+export interface SetupInfo {
+  name: string;
+  modified: string;
+}
+
+export interface BodeRequest {
+  startHz: number;
+  stopHz: number;
+  points: number;
+  amplitude: number;
+  device: string | null;
 }
 
 export interface CalibrationGainResult {
@@ -266,6 +430,11 @@ export const SectionKind = {
   Spectrum: 2,
   Xy: 3,
   Samples: 4,
+  // v2
+  Annotations: 5,
+  Histogram: 6,
+  Density: 7,
+  ZoomTrace: 8,
 } as const;
 export type SectionKindValue = (typeof SectionKind)[keyof typeof SectionKind];
 
@@ -274,9 +443,31 @@ export const Chan = {
   CH2: 1,
   MATH: 2,
   REF_BASE: 3,
+  /** Mask envelope: a Trace whose min/max are the lower/upper bounds. */
+  MASK: 10,
 } as const;
+
+/** Decoder annotation codes (section 5 tuples `[t0, t1, code, value]`). */
+export const Ann = {
+  UART_DATA: 0,
+  UART_FRAMING: 1,
+  UART_PARITY: 2,
+  UART_BREAK: 3,
+  I2C_START: 10,
+  I2C_RESTART: 11,
+  I2C_STOP: 12,
+  I2C_ADDRESS: 13,
+  I2C_DATA: 14,
+  I2C_ACK: 15,
+  I2C_NACK: 16,
+  SPI_DATA: 20,
+  SPI_INCOMPLETE: 21,
+} as const;
+
+/** Codes that count as errors for `decode` triggers. */
+export const ANN_ERRORS: readonly number[] = [1, 2, 3, 16, 21];
 
 export const SPECTRUM_DB = 1;
 
 /** Number of reference slots the UI offers. */
-export const REF_SLOTS = 4;
+export const REF_SLOTS = 2;

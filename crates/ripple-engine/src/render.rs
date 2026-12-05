@@ -3,6 +3,7 @@
 //! frames at a given size nothing allocates.
 
 use crate::capture::Record;
+use crate::decoding::{self, DecoderSpec, Lane};
 use crate::settings::{
     AcqMode, ChannelSettings, CouplingSel, DIVS_X, FftScale, MeasureKind, Settings, WindowSel,
 };
@@ -10,7 +11,9 @@ use crate::status::{MeasureStats, MeasurementValue};
 use ripple_core::calibration::{Calibration, VoltLut};
 use ripple_core::frame::{self, FrameHeader, FrameWriter, SectionKind};
 use ripple_core::hw::Gain;
+use ripple_dsp::analysis::{self, Ets, EyeDiagram, mask};
 use ripple_dsp::decimate;
+use ripple_dsp::decode::Annotation;
 use ripple_dsp::fft::{Averaging, Spectrum};
 use ripple_dsp::math::{self, FilterOrder, MathConfig, WaveformAverager};
 use ripple_dsp::measure::{self, Analysis, Stats};
@@ -20,6 +23,13 @@ use ripple_dsp::xy::xy_decimate;
 const XY_POINTS: usize = 4096;
 /// Largest FFT.
 const FFT_MAX: usize = 65_536;
+/// Most decoded items sent per lane per frame.
+const MAX_ANNOTATIONS: usize = 8192;
+/// Eye diagram size (columns are capped to keep the 10 Hz density small).
+const EYE_MAX_W: usize = 512;
+const EYE_H: usize = 256;
+/// Eye persistence: weight kept per update.
+const EYE_DECAY: f32 = 0.9;
 
 /// A stored reference waveform.
 #[derive(Debug, Clone)]
@@ -67,12 +77,27 @@ impl View {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FrameInfo {
     pub clipping: [bool; 2],
+    /// A decoder reported an error item in this frame.
+    pub decode_error: bool,
+    /// Mask testing: (tested, failed) records so far.
+    pub mask: Option<(u64, u64)>,
+    /// This frame's record failed the mask.
+    pub mask_failed: bool,
+    /// Eye diagram: recovered (or set) bit rate.
+    pub eye_bit_rate: Option<f64>,
+    /// ETS: fraction of phase bins filled (None when ETS is off).
+    pub ets_coverage: Option<f32>,
+    /// ETS: the frame shows the interleaved record at this factor.
+    pub ets_factor: Option<usize>,
 }
 
 pub struct Renderer {
     writer: FrameWriter,
     min: [Vec<f32>; 5],
     max: [Vec<f32>; 5],
+    /// Zoom-window traces for CH1, CH2, MATH.
+    zmin: [Vec<f32>; 3],
+    zmax: [Vec<f32>; 3],
     volts: [Vec<f32>; 2],
     volts_ok: [bool; 2],
     math: Vec<f32>,
@@ -86,6 +111,22 @@ pub struct Renderer {
     stats: Vec<Stats>,
     pub measurements: Vec<MeasurementValue>,
     seq: u64,
+    lanes: [Lane; 2],
+    annotations: Vec<Annotation>,
+    ann_out: Vec<f32>,
+    hist: Vec<u32>,
+    hist_out: Vec<f32>,
+    eye: Option<((usize, u8, u32, u32), EyeDiagram)>,
+    eye_out: Vec<f32>,
+    eye_bit_rate: Option<f64>,
+    mask_lo: Vec<f32>,
+    mask_hi: Vec<f32>,
+    mask_counts: (u64, u64),
+    mask_seq: u64,
+    ets: [Option<Ets>; 2],
+    ets_out: [Vec<f32>; 2],
+    ets_ready: [bool; 2],
+    ets_seq: u64,
 }
 
 impl Default for Renderer {
@@ -100,6 +141,8 @@ impl Renderer {
             writer: FrameWriter::new(),
             min: Default::default(),
             max: Default::default(),
+            zmin: Default::default(),
+            zmax: Default::default(),
             volts: Default::default(),
             volts_ok: [false; 2],
             math: Vec::new(),
@@ -113,6 +156,22 @@ impl Renderer {
             stats: Vec::new(),
             measurements: Vec::new(),
             seq: 0,
+            lanes: Default::default(),
+            annotations: Vec::new(),
+            ann_out: Vec::new(),
+            hist: Vec::new(),
+            hist_out: Vec::new(),
+            eye: None,
+            eye_out: Vec::new(),
+            eye_bit_rate: None,
+            mask_lo: Vec::new(),
+            mask_hi: Vec::new(),
+            mask_counts: (0, 0),
+            mask_seq: u64::MAX,
+            ets: [None, None],
+            ets_out: Default::default(),
+            ets_ready: [false; 2],
+            ets_seq: u64::MAX,
         }
     }
 
@@ -125,6 +184,12 @@ impl Renderer {
         if let Some((_, _, sp)) = &mut self.spectrum {
             sp.reset();
         }
+        if let Some((_, e)) = &mut self.eye {
+            e.clear();
+        }
+        self.ets = [None, None];
+        self.ets_ready = [false; 2];
+        self.mask_counts = (0, 0);
     }
 
     pub fn reset_stats(&mut self) {
@@ -199,13 +264,14 @@ impl Renderer {
         let view = View::new(settings, rate, rec.trigger_index, rec.roll);
         let mut info = FrameInfo::default();
         self.seq += 1;
+        let ets_factor = self.update_ets(rec, cal, settings, &view, &mut info);
         let header = FrameHeader {
             flags,
             seq: self.seq,
             t_start: (view.start - view.trigger_index + 0.5 * view.len / columns as f64) * view.dt,
             t_step: view.len / columns as f64 * view.dt,
             columns: columns as u32,
-            sample_rate: rate,
+            sample_rate: rate * ets_factor.map_or(1.0, |f| f as f64),
             record_len: (rec.len() - rec.valid_from) as u64,
         };
         let samples_per_column = view.len / columns as f64;
@@ -235,7 +301,20 @@ impl Renderer {
                 continue;
             }
             let interpolated;
-            if Self::needs_volts(settings, ch) {
+            if let (Some(f), true) = (ets_factor, self.ets_ready[ch]) {
+                // ETS: the interleaved record, in fine sample units.
+                let f = f as f64;
+                let pre_int = (view.trigger_index - view.start).ceil();
+                decimate::trace_f32(
+                    &self.ets_out[ch],
+                    (view.start - view.trigger_index + pre_int) * f,
+                    view.len * f,
+                    interp,
+                    &mut self.min[ch],
+                    &mut self.max[ch],
+                );
+                interpolated = false;
+            } else if Self::needs_volts(settings, ch) {
                 self.ensure_volts(rec, cal, settings, ch);
                 let v = &self.volts[ch][vf..];
                 interpolated =
@@ -346,6 +425,12 @@ impl Renderer {
             }
         }
 
+        // Zoom window: the same decimation over a narrower span, so far in
+        // it shows the real samples (interpolated per the display setting).
+        if settings.display.zoom.enabled {
+            self.render_zoom(rec, cal, settings, &view, columns);
+        }
+
         // References, drawn on the current time base.
         for slot in 0..2 {
             if let Some(r) = &self.references[slot] {
@@ -437,10 +522,371 @@ impl Renderer {
             }
         }
 
+        self.render_decoders(rec, cal, settings, &view, &mut info);
+        if measure_now {
+            self.render_histogram(rec, cal, settings, &view);
+            self.render_eye(rec, cal, settings, &view, columns);
+        }
+        if !settings.analysis.eye.enabled {
+            self.eye = None;
+            self.eye_bit_rate = None;
+        }
+        info.eye_bit_rate = self.eye_bit_rate;
+        self.render_mask(rec, settings, columns, &mut info);
+
         if measure_now {
             self.measure(rec, cal, settings, &view);
         }
         (self.writer.finish(), info)
+    }
+
+    /// Add one `ZoomTrace` section per visible channel and math.
+    fn render_zoom(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+        columns: usize,
+    ) {
+        let z = settings.display.zoom;
+        let rate = 1.0 / view.dt;
+        // Samples in the zoom span (at least two, so there is a line).
+        let len = (view.len / z.factor.max(1.0)).max(2.0);
+        let start = view.trigger_index + z.center * rate - len / 2.0;
+        let t_start = (start - view.trigger_index + 0.5 * len / columns as f64) * view.dt;
+        let t_step = len / columns as f64 * view.dt;
+        let head = [t_start as f32, t_step as f32];
+        let vf = rec.valid_from;
+        let interp = settings.display.interpolation;
+        for buf in self.zmin.iter_mut().chain(self.zmax.iter_mut()) {
+            buf.resize(columns, f32::NAN);
+        }
+        for ch in 0..rec.channels {
+            if !settings.channels[ch].enabled {
+                continue;
+            }
+            if Self::needs_volts(settings, ch) {
+                self.ensure_volts(rec, cal, settings, ch);
+                decimate::trace_f32(
+                    &self.volts[ch][vf..],
+                    start - vf as f64,
+                    len,
+                    interp,
+                    &mut self.zmin[ch],
+                    &mut self.zmax[ch],
+                );
+            } else {
+                let lut = Self::lut(rec, cal, ch, &settings.channels[ch]);
+                decimate::trace_u8(
+                    &rec.data[ch][vf..],
+                    &lut,
+                    start - vf as f64,
+                    len,
+                    interp,
+                    &mut self.zmin[ch],
+                    &mut self.zmax[ch],
+                );
+            }
+            self.writer.section(
+                SectionKind::ZoomTrace,
+                ch as u8,
+                0,
+                &[&head, &self.zmin[ch], &self.zmax[ch]],
+            );
+        }
+        let m = settings.math;
+        let math_ok = m.enabled
+            && (m.a as usize) < rec.channels
+            && (m.b as usize) < rec.channels
+            && self.math.len() == rec.len()
+            && self.math.len() > vf;
+        if math_ok {
+            decimate::trace_f32(
+                &self.math[vf..],
+                start - vf as f64,
+                len,
+                interp,
+                &mut self.zmin[2],
+                &mut self.zmax[2],
+            );
+            self.writer.section(
+                SectionKind::ZoomTrace,
+                frame::channel::MATH,
+                0,
+                &[&head, &self.zmin[2], &self.zmax[2]],
+            );
+        }
+    }
+
+    /// Display scale (volts per division, offset) of source 0, 1 or 2 (math).
+    fn scale_of(settings: &Settings, src: usize) -> (f64, f64) {
+        if src >= 2 {
+            (settings.math.volts_per_div, settings.math.offset)
+        } else {
+            let c = &settings.channels[src];
+            (c.volts_per_div, c.offset)
+        }
+    }
+
+    /// ETS: interleave triggered records by their sub-sample trigger phase.
+    /// Returns the factor when at least one channel's output is ready.
+    fn update_ets(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+        info: &mut FrameInfo,
+    ) -> Option<usize> {
+        let on = settings.acquisition.mode == AcqMode::Ets
+            && !rec.roll
+            && rec.config.is_some()
+            && !rec.is_empty();
+        if !on {
+            if self.ets.iter().any(Option::is_some) {
+                self.ets = [None, None];
+                self.ets_ready = [false; 2];
+            }
+            return None;
+        }
+        let factor = (settings.acquisition.ets_factor as usize).clamp(2, 64);
+        let pre_int = (view.trigger_index - view.start).ceil();
+        let len = view.len.ceil() as usize + 1;
+        let floor_t = view.trigger_index.floor();
+        let phase = view.trigger_index - floor_t;
+        let s0 = floor_t - pre_int;
+        let fresh = rec.seq != self.ets_seq && rec.triggered;
+        self.ets_seq = rec.seq;
+        let mut coverage: f32 = 0.0;
+        for ch in 0..2 {
+            self.ets_ready[ch] = false;
+            if ch >= rec.channels || !settings.channels[ch].enabled {
+                continue;
+            }
+            if s0 < rec.valid_from as f64 || s0 as usize + len + 1 > rec.len() {
+                continue;
+            }
+            let s0 = s0 as usize;
+            let rebuild = !matches!(&self.ets[ch], Some(e) if e.factor() == factor && e.output_len() == len * factor);
+            if rebuild {
+                self.ets[ch] = Some(Ets::new(factor, len));
+            }
+            if fresh {
+                self.ensure_volts(rec, cal, settings, ch);
+                if let Some(e) = &mut self.ets[ch] {
+                    e.add(&self.volts[ch][s0..s0 + len + 1], phase);
+                }
+            }
+            if let Some(e) = &self.ets[ch] {
+                coverage = coverage.max(e.coverage());
+                self.ets_out[ch].resize(e.output_len(), 0.0);
+                self.ets_ready[ch] = e.output(&mut self.ets_out[ch]);
+            }
+        }
+        info.ets_coverage = Some(coverage);
+        let ready = self.ets_ready.iter().any(|&r| r);
+        if ready {
+            info.ets_factor = Some(factor);
+        }
+        ready.then_some(factor)
+    }
+
+    /// Annotation lanes for the enabled decoders.
+    fn render_decoders(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+        info: &mut FrameInfo,
+    ) {
+        let vf = rec.valid_from;
+        for lane in 0..2 {
+            let d = settings.decoders[lane];
+            if !d.enabled
+                || (0..2u8).any(|ch| d.uses_channel(ch) && usize::from(ch) >= rec.channels)
+            {
+                continue;
+            }
+            let th = [0usize, 1].map(|ch| {
+                if ch < rec.channels {
+                    let lut = Self::lut(rec, cal, ch, &settings.channels[ch]);
+                    decoding::threshold(d.threshold[ch], &rec.data[ch][vf..], |v| lut.raw_for(v))
+                } else {
+                    128.0
+                }
+            });
+            let spec = DecoderSpec::new(&d, rec.rate_hz(), th);
+            let b: &[u8] = if rec.channels == 2 {
+                &rec.data[1][vf..]
+            } else {
+                &[]
+            };
+            self.annotations.clear();
+            self.lanes[lane].decode(spec, [&rec.data[0][vf..], b], &mut self.annotations);
+            self.ann_out.clear();
+            let base = vf as f64 - view.trigger_index;
+            for a in self.annotations.iter().take(MAX_ANNOTATIONS) {
+                let code = u32::from(a.code);
+                if frame::annotation::is_error(code) {
+                    info.decode_error = true;
+                }
+                self.ann_out.extend_from_slice(&[
+                    ((a.start as f64 + base) * view.dt) as f32,
+                    ((a.end as f64 + 1.0 + base) * view.dt) as f32,
+                    code as f32,
+                    a.value as f32,
+                ]);
+            }
+            self.writer
+                .section(SectionKind::Annotations, lane as u8, 0, &[&self.ann_out]);
+        }
+    }
+
+    /// Voltage histogram of the visible part of the source, ±4 div.
+    fn render_histogram(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+    ) {
+        let h = settings.analysis.histogram;
+        if !h.enabled {
+            return;
+        }
+        let src = usize::from(h.source.min(2));
+        let r = view.range(rec.len());
+        let r = r.start.max(rec.valid_from)..r.end.max(rec.valid_from);
+        let data: &[f32] = if src == 2 {
+            if !settings.math.enabled || self.math.len() < r.end {
+                return;
+            }
+            &self.math[r]
+        } else {
+            if src >= rec.channels {
+                return;
+            }
+            self.ensure_volts(rec, cal, settings, src);
+            &self.volts[src][r]
+        };
+        let (vpd, off) = Self::scale_of(settings, src);
+        let bins = (h.bins as usize).clamp(16, 1024);
+        let v0 = (-4.0 * vpd - off) as f32;
+        let dv = (8.0 * vpd / bins as f64) as f32;
+        self.hist.resize(bins, 0);
+        analysis::histogram(data, v0, dv, &mut self.hist);
+        self.hist_out.clear();
+        self.hist_out.extend_from_slice(&[v0, dv]);
+        self.hist_out.extend(self.hist.iter().map(|&c| c as f32));
+        self.writer
+            .section(SectionKind::Histogram, src as u8, 0, &[&self.hist_out]);
+    }
+
+    /// Eye diagram folded on the (recovered) bit clock.
+    fn render_eye(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+        columns: usize,
+    ) {
+        let e = settings.analysis.eye;
+        let src = usize::from(e.source.min(1));
+        if !e.enabled || src >= rec.channels {
+            return;
+        }
+        self.ensure_volts(rec, cal, settings, src);
+        let r = view.range(rec.len());
+        let r = r.start.max(rec.valid_from)..r.end.max(rec.valid_from);
+        let x = &self.volts[src][r];
+        if x.len() < 16 {
+            return;
+        }
+        let (vpd, off) = Self::scale_of(settings, src);
+        let (v0, v1) = ((-4.0 * vpd - off) as f32, (4.0 * vpd - off) as f32);
+        let w = columns.clamp(16, EYE_MAX_W);
+        let key = (w, src as u8, v0.to_bits(), v1.to_bits());
+        if !matches!(&self.eye, Some((k, _)) if *k == key) {
+            self.eye = Some((key, EyeDiagram::new(w, EYE_H, v0, v1)));
+        }
+        let (lo, hi) = x
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+        let bit_rate = e
+            .bit_rate
+            .filter(|b| *b > 0.0)
+            .or_else(|| analysis::recover_bit_rate(x, view.dt, 0.5 * (lo + hi)));
+        self.eye_bit_rate = bit_rate;
+        let (Some(br), Some((_, eye))) = (bit_rate, &mut self.eye) else {
+            return;
+        };
+        eye.decay(EYE_DECAY);
+        eye.add(x, view.dt, br);
+        self.eye_out.clear();
+        self.eye_out.extend_from_slice(&[
+            w as f32,
+            EYE_H as f32,
+            (-1.0 / br) as f32,
+            (2.0 / (br * w as f64)) as f32,
+            v0,
+            (v1 - v0) / EYE_H as f32,
+        ]);
+        self.eye_out.extend_from_slice(eye.counts());
+        self.writer
+            .section(SectionKind::Density, src as u8, 0, &[&self.eye_out]);
+    }
+
+    /// Mask test against a reference ± tolerance; counts each new record once.
+    fn render_mask(
+        &mut self,
+        rec: &Record,
+        settings: &Settings,
+        columns: usize,
+        info: &mut FrameInfo,
+    ) {
+        let mk = settings.analysis.mask;
+        if !mk.enabled {
+            self.mask_counts = (0, 0);
+            return;
+        }
+        let slot = usize::from(mk.reference.min(1));
+        let src = usize::from(mk.source.min(1));
+        if self.references[slot].is_none() || src >= rec.channels || !settings.channels[src].enabled
+        {
+            info.mask = Some(self.mask_counts);
+            return;
+        }
+        let k = 3 + slot;
+        let tol_cols = (mk.tolerance_x * columns as f64 / DIVS_X).round().max(0.0) as usize;
+        let tol_v = (mk.tolerance_y * settings.channels[src].volts_per_div) as f32;
+        self.mask_lo.resize(columns, f32::NAN);
+        self.mask_hi.resize(columns, f32::NAN);
+        mask::envelope(
+            &self.min[k],
+            &self.max[k],
+            tol_cols,
+            tol_v,
+            &mut self.mask_lo,
+            &mut self.mask_hi,
+        );
+        self.writer.section(
+            SectionKind::Trace,
+            frame::channel::MASK,
+            0,
+            &[&self.mask_lo, &self.mask_hi],
+        );
+        if rec.seq != self.mask_seq {
+            self.mask_seq = rec.seq;
+            self.mask_counts.0 += 1;
+            if mask::violations(&self.min[src], &self.max[src], &self.mask_lo, &self.mask_hi) > 0 {
+                self.mask_counts.1 += 1;
+                info.mask_failed = true;
+            }
+        }
+        info.mask = Some(self.mask_counts);
     }
 
     fn measure(&mut self, rec: &Record, cal: &Calibration, settings: &Settings, view: &View) {
@@ -479,7 +925,14 @@ impl Renderer {
                     } else {
                         &self.volts[ch][r.clone()]
                     };
-                    analysis[ch] = Some(Analysis::new(data, view.dt));
+                    let spectral = sel
+                        .iter()
+                        .any(|x| usize::from(x.channel) == ch && x.kind.is_spectral());
+                    analysis[ch] = Some(if spectral {
+                        Analysis::with_harmonics(data, view.dt)
+                    } else {
+                        Analysis::new(data, view.dt)
+                    });
                 }
                 analysis[ch].as_ref().and_then(|a| a.get(s.kind))
             };
@@ -619,6 +1072,90 @@ mod tests {
             .find(|m| m.kind == MeasureKind::Vpp && m.channel == 0)
             .unwrap();
         assert!((vpp.value.unwrap() - 4.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn zoom_window_shows_real_samples() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3; // 10 ms = 10 000 samples at 1 MS/s
+        s.display.columns = 1000;
+        s.math.enabled = true;
+        s.math.op = math::MathOp::Sub;
+        s.display.zoom.enabled = true;
+        s.display.zoom.factor = 1000.0; // 10 µs = 10 samples
+        s.display.zoom.center = 2e-6;
+        let n = 10_000 + 2 * MARGIN + 1;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, n);
+        let mut r = Renderer::new();
+        let cal = Calibration::default();
+        let (bytes, _) = r.render(&rec, &cal, &s, 0, false);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        let zooms: Vec<_> = sections
+            .iter()
+            .filter(|x| x.kind == SectionKind::ZoomTrace as u8)
+            .collect();
+        assert_eq!(
+            zooms.iter().map(|z| z.channel).collect::<Vec<_>>(),
+            [0, 1, frame::channel::MATH]
+        );
+        let z = zooms[0];
+        assert_eq!(z.values.len(), 2 + 2 * 1000);
+        let (t_start, t_step) = (f64::from(z.values[0]), f64::from(z.values[1]));
+        assert!((t_step - 1e-8).abs() < 1e-12, "{t_step}");
+        assert!(
+            (t_start - (2e-6 - 5e-6 + 0.5e-8)).abs() < 1e-10,
+            "{t_start}"
+        );
+        let (min, max) = z.values[2..].split_at(1000);
+        for i in (0..1000).step_by(37) {
+            let t = t_start + i as f64 * t_step;
+            let phase = (rec.trigger_index + t * 1e6) / 1e6;
+            let want = 2.0 * (2.0 * std::f64::consts::PI * 1000.0 * phase).sin();
+            // Zoomed far in: a plain (interpolated) line through the samples.
+            assert_eq!(min[i], max[i]);
+            assert!(
+                (f64::from(min[i]) - want).abs() < 0.06,
+                "{i}: {} vs {want}",
+                min[i]
+            );
+        }
+        // No allocation once warmed up.
+        let p = (r.zmin[0].as_ptr(), r.zmax[2].as_ptr());
+        let _ = r.render(&rec, &cal, &s, 0, false);
+        assert_eq!(p, (r.zmin[0].as_ptr(), r.zmax[2].as_ptr()));
+        // Off: no zoom sections.
+        s.display.zoom.enabled = false;
+        let (bytes, _) = r.render(&rec, &cal, &s, 0, false);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        assert!(
+            !sections
+                .iter()
+                .any(|x| x.kind == SectionKind::ZoomTrace as u8)
+        );
+    }
+
+    #[test]
+    fn zoom_factor_two_matches_main_trace_span() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3;
+        s.display.columns = 500;
+        s.display.zoom.enabled = true;
+        s.display.zoom.factor = 2.0;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let mut r = Renderer::new();
+        let (bytes, _) = r.render(&rec, &Calibration::default(), &s, 0, false);
+        let (h, sections) = frame::decode(bytes).unwrap();
+        let z = sections
+            .iter()
+            .find(|x| x.kind == SectionKind::ZoomTrace as u8 && x.channel == 0)
+            .unwrap();
+        assert!((f64::from(z.values[1]) - h.t_step / 2.0).abs() < 1e-12);
+        // The zoomed span covers the middle half of the screen.
+        assert!((f64::from(z.values[0]) - (h.t_start / 2.0)).abs() < 1e-8);
+        let (min, max) = z.values[2..].split_at(500);
+        let lo = min.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = max.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(lo < -1.9 && hi > 1.9, "{lo} {hi}");
     }
 
     #[test]

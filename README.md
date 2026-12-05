@@ -26,8 +26,16 @@ Then replug the scope. See [docs/HARDWARE.md](docs/HARDWARE.md).
 
 ## Build and run
 
-Needs Rust (stable), Node 22, and the Tauri system libraries
-(`libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev`).
+Needs Rust (stable), Node 22, and these system packages (Debian, Ubuntu,
+Pop!_OS names): the Tauri libraries and ALSA headers for the sound-card
+output used by the Bode plot.
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+  librsvg2-dev libayatana-appindicator3-dev libxdo-dev libasound2-dev pkg-config
+```
+
+The `.deb` package pulls in the runtime libraries by itself.
 
 ```sh
 npm --prefix app/ui ci && npm --prefix app/ui run build   # frontend → app/ui/dist

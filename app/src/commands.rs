@@ -1,9 +1,10 @@
 //! Tauri commands: the frontend's API, specified in `docs/IPC.md`.
 
-use crate::paths;
+use crate::setups::{self, SetupInfo};
 use crate::state::{self, AppState, Channels, SourceMode, lock};
+use crate::{audio, paths};
 use base64::Engine as _;
-use ripple_engine::{CalStep, CalibrationResult, RunAction, Settings, Status};
+use ripple_engine::{BodeParams, CalStep, CalibrationResult, RunAction, Settings, Status};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::State;
@@ -198,6 +199,8 @@ pub struct CaptureInfo {
     sample_rate: u32,
     record_length: u64,
     channels: usize,
+    /// One per stored channel; empty for files without one.
+    thumbnail: Vec<ripple_file::Thumbnail>,
 }
 
 #[tauri::command]
@@ -227,6 +230,7 @@ pub fn list_captures() -> CmdResult<Vec<CaptureInfo>> {
                 sample_rate: meta.sample_rate_hz,
                 record_length: meta.samples_per_channel,
                 channels: meta.channel_count(),
+                thumbnail: meta.thumbnail.clone().unwrap_or_default(),
             })
         })
         .collect();
@@ -343,4 +347,114 @@ pub fn connect_hardware(state: State<'_, AppState>) -> CmdResult<()> {
         &state.source,
         SourceMode::Hardware,
     )
+}
+
+// ----- v2: SVG, setups, logger, Bode -------------------------------------------
+
+#[tauri::command]
+pub fn save_svg(svg: String, path: Option<String>) -> CmdResult<String> {
+    if !svg.contains("<svg") {
+        return Err("not an SVG document".into());
+    }
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let dir = paths::pictures_dir();
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            dir.join(format!("ripple_{}.svg", paths::stamp()))
+        }
+    };
+    std::fs::write(&path, svg).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub fn list_setups() -> Vec<SetupInfo> {
+    setups::list(&paths::setups_dir())
+}
+
+#[tauri::command]
+pub fn save_setup(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    setups::save(&paths::setups_dir(), &name, &state.settings())
+}
+
+#[tauri::command]
+pub fn load_setup(state: State<'_, AppState>, name: String) -> CmdResult<Settings> {
+    let s = setups::load(&paths::setups_dir(), &name, &state.settings())?;
+    let s = state.engine.apply_settings(s).map_err(err)?;
+    state.store_settings(&s);
+    Ok(s)
+}
+
+#[tauri::command]
+pub fn delete_setup(name: String) -> CmdResult<()> {
+    setups::delete(&paths::setups_dir(), &name)
+}
+
+#[tauri::command]
+pub fn logger_start(
+    state: State<'_, AppState>,
+    path: Option<String>,
+    max_bytes: Option<u64>,
+) -> CmdResult<String> {
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let dir = paths::captures_dir();
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            dir.join(format!("ripple_log_{}.ripple", paths::stamp()))
+        }
+    };
+    state
+        .engine
+        .logger_start(path.clone(), max_bytes)
+        .map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub async fn logger_stop(state: State<'_, AppState>) -> CmdResult<()> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || engine.logger_stop())
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_audio_outputs() -> CmdResult<Vec<String>> {
+    audio::list_outputs()
+}
+
+#[tauri::command]
+pub async fn bode_start(
+    state: State<'_, AppState>,
+    start_hz: f64,
+    stop_hz: f64,
+    points: usize,
+    amplitude: f32,
+    device: Option<String>,
+) -> CmdResult<()> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = audio::SoundCardTone::open(device.as_deref())?;
+        // The useful range ends at about 0.4 × the sound card's rate.
+        let limit = 0.4 * out.sample_rate();
+        let params = BodeParams {
+            start_hz: start_hz.min(limit),
+            stop_hz: stop_hz.min(limit),
+            points,
+            amplitude,
+            ..BodeParams::default()
+        };
+        engine.bode_start(params, Box::new(out)).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub fn bode_stop(state: State<'_, AppState>) -> CmdResult<()> {
+    state.engine.bode_stop().map_err(err)
 }

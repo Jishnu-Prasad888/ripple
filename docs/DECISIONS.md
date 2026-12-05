@@ -121,3 +121,68 @@ New dependencies (app only): `tauri` 2.13.0, `tauri-build` 2.8.0,
 file names); `base64` and `png` (decode screenshots from the webview for the
 clipboard); `arboard` (clipboard, as planned). Engine: `crossbeam-channel`,
 `serde`, `serde_json`, `thiserror`, `tracing` (all planned).
+
+## D13: Acceptance criteria for M7–M11 (owner asked for the complete app)
+
+The plan requires written criteria before M7–M11 start. The contract for
+all of them is the "v2" part of [IPC.md](IPC.md). Everything below is
+checked against `ripple-sim` signals with known answers (unit, property or
+pipeline tests) unless marked *hardware*.
+
+**M7 (display):** the zoom window shows the selected region at up to
+1000× with real samples, updated every frame, while the main view keeps
+showing the whole record; the zoom region's bounds are drawn on the main
+view. (Persistence, interpolation, XY and references were done earlier.)
+
+**M8 (analysis):** two-channel power `mean(v1·v2)` within 1 % on a known
+product; overshoot/preshoot within 1 percentage point on a simulated
+square wave with a known overshoot. (FFT, math, statistics, phase, delay,
+averaging, hi-res and AC coupling were done earlier.)
+
+**M9 (storage):** the data logger records continuously to a chunked
+`.ripple` file for 10 min at 1 MS/s × 2 with zero lost samples and memory
+flat, and the file opens in the app like any capture; a logger file cut
+off by a crash still opens up to the last whole chunk. The captures
+browser shows a thumbnail per capture, read from metadata without loading
+the samples. SVG export opens in a browser and matches the screen. Setups
+save, list, load and delete, and a loaded setup reproduces the view.
+
+**M10 (triggers and decoders):** each trigger type fires on exactly the
+qualifying events of a synthetic signal and never on the others (property
+tests with random pulse trains): pulse width (<, >, within, outside),
+runt, timeout, slope; trigger on math works; HF reject stops triggering on
+a 1 MHz burst riding on a 1 kHz signal, LF reject the reverse. UART
+(5–9 bits, none/even/odd parity, 1/1.5/2 stop, idle-low option), I²C
+(start, stop, address with R/W, data, ACK/NACK) and SPI (CPOL/CPHA,
+4–16 bits, MSB/LSB first) decode random simulated traffic with zero
+errors at ≥ 10 samples per bit; framing and parity errors are reported.
+SPI uses only two channels (clock + one data line) and has no chip select,
+so words are framed by a configurable idle gap; this limit is documented
+in the UI. Trigger on decoded data fires on the matching byte or on an
+error.
+
+**M11 (extras):** THD within 0.1 percentage point and SNR/SINAD within
+0.5 dB on synthetic tones with known harmonics and noise; ENOB derived
+from SINAD. Histogram counts sum to the samples shown. The eye diagram of
+a random NRZ stream at 10 samples per bit shows an open eye centred on
+the unit interval, with the bit rate found automatically within 1 %.
+Mask testing flags every column outside a reference ± tolerance envelope
+and counts failed acquisitions. ETS reconstructs a repetitive 1 MHz sine
+at 10× the real sample rate with < 2 % RMS error. Bode plot sweeps through
+the sound card (`cpal`) from 20 Hz to 20 kHz and measures a simulated RC
+low-pass within 0.5 dB and 5° (simulated device; real sound card is
+*hardware*). The calibration output works as a 32 Hz–100 kHz square-wave
+generator, and the probe-compensation helper reports overshoot live with
+a clear "under / good / over" verdict.
+
+## D14: cpal for the Bode plot (app)
+
+The Bode plot (M11) needs a signal generator, and the 6022BE has none
+besides the fixed square-wave calibration output, so the sound card plays
+the test tones. `cpal` 0.18.2 (app only) is the standard pure-Rust audio
+output crate, maintained by RustAudio, with ALSA/PulseAudio/PipeWire
+support on Linux. The engine only sees a `ToneOutput` trait, so the
+engine stays testable with a simulated generator and has no audio
+dependency. On Linux it links `libasound`: building needs `libasound2-dev`
+(CI must install it next to the webkit packages); at run time only the
+ALSA library that every desktop already has.

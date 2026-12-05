@@ -1,8 +1,9 @@
 // Every user action, with its shortcut. The keyboard handler, the command
 // palette and the shortcut sheet all read this one list.
 
-import { REF_SLOTS, type ExportFormat, type MeasureChannel, type TriggerMode } from "../ipc/types";
+import { REF_SLOTS, type ExportFormat, type MeasureChannel, type TriggerMode, type TriggerType } from "../ipc/types";
 import type { App } from "../state/app";
+import { triggerTypeName } from "../state/describe";
 import { field } from "../state/fields";
 import { CURSOR_ORDER } from "../state/view";
 
@@ -17,6 +18,15 @@ export interface UiHooks {
   exportCapture(fmt: ExportFormat): void;
   closeAllPanels(): boolean;
   clearPersistence(): void;
+  exportSvg(): void;
+  openDecodeTable(): void;
+  openBode(): void;
+  openProbeComp(): void;
+  openLogger(): void;
+  toggleLogger(): void;
+  openSetups(focusName?: boolean): void;
+  /** Open (expand and scroll to) a control-panel section. */
+  revealSection(id: string): void;
 }
 
 export interface Action {
@@ -67,6 +77,20 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     });
   };
 
+  const TRIGGER_TYPES: TriggerType[] = ["edge", "pulse", "runt", "timeout", "slope", "decode"];
+  const toggleLane = (lane: 0 | 1) => {
+    upd((st) => (st.decoders[lane]!.enabled = !st.decoders[lane]!.enabled));
+    app.toast(`Lane ${lane + 1} ${app.settings.decoders[lane]?.enabled ? "on" : "off"}`, "info");
+  };
+  const stepZoom = (dir: number) => {
+    const f = field("zoom-factor");
+    if (!f) return;
+    upd((st) => {
+      st.display.zoom.enabled = true;
+      f.step(st, dir);
+    });
+  };
+
   const actions: Action[] = [
     {
       id: "run-stop",
@@ -77,6 +101,16 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     },
     { id: "pause", title: "Pause / resume (freeze the screen)", group: "Acquisition", keys: ["Space"], run: () => app.runControl("toggle_pause") },
     { id: "single", title: "Single acquisition", group: "Acquisition", run: () => app.runControl("single") },
+    {
+      id: "ets",
+      title: "Toggle equivalent-time sampling (ETS)",
+      group: "Acquisition",
+      keys: ["Shift+E"],
+      run: () => {
+        upd((st) => (st.acquisition.mode = st.acquisition.mode === "ets" ? "normal" : "ets"));
+        if (app.settings.acquisition.mode === "ets") app.toast(`ETS ×${app.settings.acquisition.etsFactor}: repetitive signals only`, "info");
+      },
+    },
     {
       id: "autoset",
       title: "Auto-set",
@@ -118,6 +152,26 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "trig-edge", title: "Trigger edge rising / falling", group: "Trigger", run: () => upd((st) => (st.trigger.edge = st.trigger.edge === "rising" ? "falling" : "rising")) },
     { id: "trig-source", title: "Trigger source CH1 / CH2", group: "Trigger", run: () => upd((st) => (st.trigger.source = st.trigger.source === 0 ? 1 : 0)) },
     { id: "trig-zero", title: "Trigger level to 0 V", group: "Trigger", run: () => upd((st) => (st.trigger.level = 0)) },
+    {
+      id: "trig-type",
+      title: "Cycle trigger type (edge, pulse, runt, timeout, slope, decoded)",
+      group: "Trigger",
+      keys: ["Shift+T"],
+      run: () => {
+        const i = TRIGGER_TYPES.indexOf(s().trigger.type);
+        const next = TRIGGER_TYPES[(i + 1) % TRIGGER_TYPES.length] ?? "edge";
+        upd((st) => (st.trigger.type = next));
+        app.toast(`Trigger: ${triggerTypeName(next)}`, "info");
+      },
+    },
+    ...TRIGGER_TYPES.map((t) => ({ id: `trig-type-${t}`, title: `Trigger type: ${triggerTypeName(t)}`, group: "Trigger" as const, run: () => upd((st) => (st.trigger.type = t)) })),
+    { id: "trig-src-math", title: "Trigger source Math", group: "Trigger", run: () => upd((st) => (st.trigger.source = 2)), enabled: () => s().math.enabled },
+    {
+      id: "trig-reject",
+      title: "Cycle trigger reject (none, HF, LF)",
+      group: "Trigger",
+      run: () => upd((st) => (st.trigger.reject = st.trigger.reject === "none" ? "hf" : st.trigger.reject === "hf" ? "lf" : "none")),
+    },
     { id: "trig-centre", title: "Trigger position to centre, delay 0", group: "Trigger", run: () => upd((st) => ((st.trigger.position = 0.5), (st.timebase.delay = 0))) },
 
     { id: "math", title: "Toggle math channel", group: "Analysis", keys: ["M"], run: () => upd((st) => (st.math.enabled = !st.math.enabled)) },
@@ -138,6 +192,37 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "cursors-off", title: "Cursors off", group: "Analysis", run: () => app.updateView((v) => (v.cursors.mode = "off")) },
     { id: "stats", title: "Toggle measurement statistics", group: "Analysis", run: () => upd((st) => (st.measureStats = !st.measureStats)) },
     { id: "meas-clear", title: "Remove all measurements", group: "Analysis", run: () => upd((st) => (st.measurements = [])) },
+    { id: "lane1", title: "Toggle decoder lane 1", group: "Analysis", keys: ["D"], run: () => toggleLane(0) },
+    { id: "lane2", title: "Toggle decoder lane 2", group: "Analysis", keys: ["Shift+D"], run: () => toggleLane(1) },
+    { id: "decode-table", title: "Decoded data table", group: "Analysis", keys: ["L"], run: () => ui.openDecodeTable() },
+    { id: "decoders", title: "Decoder settings", group: "Analysis", run: () => ui.revealSection("decoders") },
+    { id: "histogram", title: "Toggle histogram", group: "Analysis", keys: ["H"], run: () => upd((st) => (st.analysis.histogram.enabled = !st.analysis.histogram.enabled)) },
+    { id: "eye", title: "Toggle eye diagram", group: "Analysis", keys: ["E"], run: () => upd((st) => (st.analysis.eye.enabled = !st.analysis.eye.enabled)) },
+    { id: "mask", title: "Toggle mask test", group: "Analysis", keys: ["Shift+M"], run: () => upd((st) => (st.analysis.mask.enabled = !st.analysis.mask.enabled)) },
+    {
+      id: "mask-reset",
+      title: "Reset mask counts",
+      group: "Analysis",
+      keys: ["Shift+N"],
+      run: () => {
+        app.resetMask();
+        app.toast("Mask counts reset", "info");
+      },
+      enabled: () => s().analysis.mask.enabled,
+    },
+    {
+      id: "mask-from-source",
+      title: "Use the current mask source as the mask reference",
+      group: "Analysis",
+      run: () => {
+        const m = s().analysis.mask;
+        setRef(m.reference, m.source);
+        app.resetMask();
+      },
+    },
+    { id: "bode", title: "Bode plot", group: "Analysis", keys: ["B"], run: () => ui.openBode() },
+    { id: "probe-comp", title: "Probe compensation helper", group: "Analysis", keys: ["P"], run: () => ui.openProbeComp() },
+    { id: "cal-output", title: "Calibration output settings", group: "Analysis", keys: ["G"], run: () => ui.revealSection("calout") },
 
     { id: "xy", title: "Toggle XY mode", group: "Display", keys: ["X"], run: () => upd((st) => (st.display.xy = !st.display.xy)) },
     {
@@ -155,11 +240,20 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "interp-linear", title: "Interpolation: linear", group: "Display", run: () => upd((st) => (st.display.interpolation = "linear")) },
     { id: "interp-dots", title: "Interpolation: dots", group: "Display", run: () => upd((st) => (st.display.interpolation = "dots")) },
     { id: "theme", title: "Toggle light / dark theme", group: "Display", run: () => app.setTheme(s().theme === "dark" ? "light" : "dark") },
+    { id: "zoom", title: "Toggle zoom window", group: "Display", keys: ["Z"], run: () => upd((st) => (st.display.zoom.enabled = !st.display.zoom.enabled)) },
+    { id: "zoom-in", title: "Zoom window: magnify more", group: "Display", keys: ["]"], run: () => stepZoom(1) },
+    { id: "zoom-out", title: "Zoom window: magnify less", group: "Display", keys: ["["], run: () => stepZoom(-1) },
+    { id: "zoom-centre", title: "Zoom window to the trigger point", group: "Display", run: () => upd((st) => ((st.display.zoom.enabled = true), (st.display.zoom.center = 0))) },
 
     { id: "screenshot", title: "Screenshot (PNG)", group: "Files", keys: ["S"], run: () => ui.screenshot({ copy: false }) },
     { id: "screenshot-copy", title: "Copy screenshot to clipboard", group: "Files", keys: ["Ctrl+Shift+C"], run: () => ui.screenshot({ copy: true }) },
     { id: "screenshot-wave", title: "Screenshot: waveform only", group: "Files", run: () => ui.screenshot({ copy: false, waveformOnly: true }) },
     { id: "screenshot-light", title: "Screenshot: light, print-friendly", group: "Files", run: () => ui.screenshot({ copy: false, theme: "light" }) },
+    { id: "export-svg", title: "Export the screen as SVG (vector)", group: "Files", keys: ["Shift+S"], run: () => ui.exportSvg() },
+    { id: "setup-save", title: "Save setup as…", group: "Files", keys: ["Ctrl+Shift+S"], run: () => ui.openSetups(true) },
+    { id: "setups", title: "Setups: load, save, delete", group: "Files", keys: ["Ctrl+Shift+O"], run: () => ui.openSetups(false) },
+    { id: "logger", title: "Data logger", group: "Files", keys: ["Shift+L"], run: () => ui.openLogger() },
+    { id: "logger-toggle", title: "Start / stop the data logger", group: "Files", keys: ["Shift+R"], run: () => ui.toggleLogger() },
     { id: "save", title: "Save capture…", group: "Files", keys: ["Ctrl+S"], run: () => ui.openSave() },
     { id: "open", title: "Open capture…", group: "Files", keys: ["Ctrl+O"], run: () => ui.openCapture() },
     {
@@ -259,7 +353,30 @@ const KEY_MAP: Record<string, string> = {
   f12: "overlay",
   "ctrl+d": "overlay",
   "ctrl+b": "panel",
+  z: "zoom",
+  "]": "zoom-in",
+  "[": "zoom-out",
+  d: "lane1",
+  "shift+d": "lane2",
+  l: "decode-table",
+  "shift+t": "trig-type",
+  h: "histogram",
+  e: "eye",
+  "shift+m": "mask",
+  "shift+n": "mask-reset",
+  "shift+e": "ets",
+  b: "bode",
+  p: "probe-comp",
+  g: "cal-output",
+  "shift+l": "logger",
+  "shift+r": "logger-toggle",
+  "ctrl+shift+s": "setup-save",
+  "ctrl+shift+o": "setups",
+  "shift+s": "export-svg",
 };
+
+/** For tests: every bound key and the action it runs. */
+export const KEY_BINDINGS: Readonly<Record<string, string>> = KEY_MAP;
 
 export function installKeyboard(actions: Action[], ui: UiHooks): void {
   const byId = new Map(actions.map((a) => [a.id, a]));
