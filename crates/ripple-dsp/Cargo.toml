@@ -1,0 +1,12 @@
+[package]
+name = "ripple-dsp"
+description = "Measurements, FFT, filters, math channels and decoders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
