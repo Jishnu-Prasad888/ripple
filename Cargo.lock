@@ -3443,6 +3443,7 @@ dependencies = [
 name = "ripple-file"
 version = "0.0.1"
 dependencies = [
+ "crc32fast",
  "csv",
  "hound",
  "npyz",

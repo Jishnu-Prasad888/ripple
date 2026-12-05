@@ -260,3 +260,18 @@ than in frames: they are text, and a slow Python decoder must never hold
 up acquisition. The engine test that runs a real decoder is `#[ignore]`d
 and was run against the Ubuntu 24.04 package (0.5.3, extracted without
 installing): UART, MIDI stacked on UART, and a missing-channel error.
+
+## D17: Interchange files without a ZIP crate (file)
+
+A sigrok session is a ZIP. The entries are written stored (no
+compression) by a ~70-line writer over `crc32fast`, which was already in
+the tree; a ZIP crate would add a dependency tree for one file type, and
+libsigrok reads stored entries like any other. The cost is size (an
+uncompressed 8-bit record per logic byte and 4 bytes per analog sample)
+and a 4 GiB limit. Logic levels come from each channel's own levels
+rather than a user threshold: exports must work on any record without
+another dialog, and the analog data travels alongside for anyone who
+wants a different cut. Both writers were checked against sigrok-cli
+0.7.2 (Ubuntu 24.04 package, extracted without installing): UART
+decodes from the `.sr` and from the `.vcd`, which reads back at the true
+sample rate.

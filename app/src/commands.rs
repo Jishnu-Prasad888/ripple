@@ -167,6 +167,10 @@ pub enum ExportFormat {
     Csv,
     Npy,
     Wav,
+    /// sigrok session (v3).
+    Sr,
+    /// Value Change Dump (v3).
+    Vcd,
 }
 
 #[tauri::command]
@@ -184,6 +188,8 @@ pub fn export_capture(
         ExportFormat::Csv => ripple_file::export_csv(&path, &cap),
         ExportFormat::Npy => ripple_file::export_npy(&path, &cap),
         ExportFormat::Wav => ripple_file::export_wav(&path, &cap),
+        ExportFormat::Sr => ripple_file::export_sr(&path, &cap),
+        ExportFormat::Vcd => ripple_file::export_vcd(&path, &cap),
     }
     .map_err(err)
 }
@@ -365,6 +371,24 @@ pub fn save_svg(svg: String, path: Option<String>) -> CmdResult<String> {
         }
     };
     std::fs::write(&path, svg).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+/// Write an HTML report (v3); `None` = `~/Documents/Ripple` next to the captures.
+#[tauri::command]
+pub fn save_report(html: String, path: Option<String>) -> CmdResult<String> {
+    if !html.trim_start().starts_with("<!DOCTYPE html>") {
+        return Err("not an HTML document".into());
+    }
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let dir = paths::captures_dir();
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            dir.join(format!("ripple_report_{}.html", paths::stamp()))
+        }
+    };
+    std::fs::write(&path, html).map_err(err)?;
     Ok(path.display().to_string())
 }
 

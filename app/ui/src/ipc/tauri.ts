@@ -24,6 +24,9 @@ const FILTERS: Record<SaveKind, { name: string; extensions: string[] }> = {
   csv: { name: "CSV", extensions: ["csv"] },
   npy: { name: "NumPy array", extensions: ["npy"] },
   wav: { name: "WAV audio", extensions: ["wav"] },
+  sr: { name: "sigrok session", extensions: ["sr"] },
+  vcd: { name: "Value Change Dump", extensions: ["vcd"] },
+  html: { name: "HTML report", extensions: ["html"] },
 };
 
 export class TauriBackend implements Backend {
@@ -95,6 +98,9 @@ export class TauriBackend implements Backend {
     return invoke("connect_hardware");
   }
 
+  saveReport(html: string, path: string | null): Promise<string> {
+    return invoke<string>("save_report", { html, path });
+  }
   saveSvg(svg: string, path: string | null): Promise<string> {
     return invoke<string>("save_svg", { svg, path });
   }

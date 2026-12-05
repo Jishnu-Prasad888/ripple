@@ -264,8 +264,8 @@ Build in this order. **Do not start a milestone until the previous one meets its
 
 ### M16 — Reports and interchange
 
-- [ ] One-click report (HTML, printable to PDF) with screenshot, settings, measurements and notes
-- [ ] Export to sigrok `.sr` and VCD
+- [x] One-click report (HTML, printable to PDF) with screenshot, settings, measurements and notes
+- [x] Export to sigrok `.sr` and VCD
 
 ### M17 — Remote control and automation
 

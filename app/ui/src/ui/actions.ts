@@ -28,6 +28,7 @@ export interface UiHooks {
   /** Open (expand and scroll to) a control-panel section. */
   revealSection(id: string): void;
   openChanges(): void;
+  openReport(): void;
   openJitter(): void;
   openTrend(): void;
   openSpectrogram(): void;
@@ -279,6 +280,9 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "export-csv", title: "Export CSV…", group: "Files", run: () => ui.exportCapture("csv") },
     { id: "export-npy", title: "Export NumPy .npy…", group: "Files", run: () => ui.exportCapture("npy") },
     { id: "export-wav", title: "Export WAV…", group: "Files", run: () => ui.exportCapture("wav") },
+    { id: "report", title: "Report (HTML, prints to PDF)…", group: "Files", run: () => ui.openReport() },
+    { id: "export-sr", title: "Export sigrok session (.sr)…", group: "Files", run: () => ui.exportCapture("sr") },
+    { id: "export-vcd", title: "Export VCD…", group: "Files", run: () => ui.exportCapture("vcd") },
 
     { id: "undo", title: "Undo the last settings change", group: "View", keys: ["Ctrl+Z"], run: () => void (app.undo() || app.toast("Nothing to undo", "info")) },
     { id: "redo", title: "Redo", group: "View", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], run: () => void (app.redo() || app.toast("Nothing to redo", "info")) },

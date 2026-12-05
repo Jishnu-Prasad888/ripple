@@ -498,7 +498,8 @@ export interface Settings {
 }
 
 export type RunAction = "run" | "stop" | "single" | "toggle_pause";
-export type ExportFormat = "csv" | "npy" | "wav";
+/** v3 adds sigrok sessions (`sr`) and Value Change Dumps (`vcd`). */
+export type ExportFormat = "csv" | "npy" | "wav" | "sr" | "vcd";
 
 export interface CaptureInfo {
   path: string;
