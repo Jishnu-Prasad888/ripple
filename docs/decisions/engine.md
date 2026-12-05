@@ -55,3 +55,27 @@ frequency, which follows a low-pass's falling output. `ToneOutput::play`
 is called on the processing thread, so implementations hand the work to an
 audio thread and return at once. The sweep refuses to run while the logger
 records, during another task, or on a replayed file.
+
+## Integration of the v2 triggers, decoders and analysis
+
+- **Trigger on MATH** evaluates add, sub, mul and div per sample pair
+  through a 64 K table (`table[a << 8 | b]` → a code on the math channel's
+  V/div scale), so it costs one lookup per sample. Integrate,
+  differentiate and the filters need history, so with them the trigger
+  falls back to math input `a`.
+- **Inverted channels**: the trigger mirrors the shape (level negated,
+  edge and polarity flipped, low/high swapped). Decoders work on the raw
+  signal polarity and ignore `invert`; UART has its own `idleLow`.
+- **Automatic decoder thresholds** for the decode trigger use the last
+  64 K samples of the recorder (bounded by the ring), and are re-placed
+  once that much signal has arrived after a settings change. The display
+  lanes place them per record.
+- **Eye and histogram** update at the measurement rate (10 Hz). The eye
+  density is capped at 512 × 256 cells (512 KB per update) to keep IPC
+  small; the frontend keeps the last one until a new one arrives.
+- **Mask** uses reference slot 0 or 1 (the engine keeps two) and counts
+  each new record once, whatever the frame rate. Stop-on-fail pauses, so
+  the failing record stays on screen with its full resolution.
+- **ETS** interleaves triggered records of each enabled channel by the
+  sub-sample trigger phase. Until half the phase bins hold data the frame
+  shows the plain record at the real rate; the `ets` badge shows the fill.
