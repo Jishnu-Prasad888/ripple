@@ -27,6 +27,7 @@ export interface UiHooks {
   openSetups(focusName?: boolean): void;
   /** Open (expand and scroll to) a control-panel section. */
   revealSection(id: string): void;
+  openChanges(): void;
 }
 
 export interface Action {
@@ -268,6 +269,35 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "export-npy", title: "Export NumPy .npy…", group: "Files", run: () => ui.exportCapture("npy") },
     { id: "export-wav", title: "Export WAV…", group: "Files", run: () => ui.exportCapture("wav") },
 
+    { id: "undo", title: "Undo the last settings change", group: "View", keys: ["Ctrl+Z"], run: () => void (app.undo() || app.toast("Nothing to undo", "info")) },
+    { id: "redo", title: "Redo", group: "View", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], run: () => void (app.redo() || app.toast("Nothing to redo", "info")) },
+    { id: "changes", title: "Changed settings (differ from defaults)", group: "View", run: () => ui.openChanges() },
+    { id: "gate-screen", title: "Measure over the whole screen", group: "Analysis", run: () => upd((st) => (st.measureGate.mode = "screen")) },
+    {
+      id: "gate-cursors",
+      title: "Measure between the time cursors",
+      group: "Analysis",
+      run: () => {
+        if (app.view.cursors.mode !== "time") {
+          app.updateView((v) => {
+            v.cursors.mode = "time";
+            placeCursors(app);
+          });
+        }
+        const [t0, t1] = app.view.cursors.t;
+        upd((st) => (st.measureGate = { mode: "cursors", t0, t1 }));
+      },
+    },
+    {
+      id: "gate-zoom",
+      title: "Measure inside the zoom window",
+      group: "Analysis",
+      run: () =>
+        upd((st) => {
+          st.display.zoom.enabled = true;
+          st.measureGate.mode = "zoom";
+        }),
+    },
     { id: "panel", title: "Show / hide control panel", group: "View", keys: ["Ctrl+B"], run: () => app.updateView((v) => (v.panelOpen = !v.panelOpen)) },
     { id: "overlay", title: "Performance overlay", group: "View", keys: ["F12", "Ctrl+D"], run: () => app.updateView((v) => (v.overlay = !v.overlay)) },
     { id: "palette", title: "Command palette", group: "View", keys: ["Ctrl+K"], run: () => ui.openPalette() },
@@ -348,6 +378,9 @@ const KEY_MAP: Record<string, string> = {
   arrowup: "vdiv-up",
   arrowdown: "vdiv-down",
   "ctrl+k": "palette",
+  "ctrl+z": "undo",
+  "ctrl+shift+z": "redo",
+  "ctrl+y": "redo",
   "?": "help",
   "shift+?": "help",
   f12: "overlay",
@@ -389,6 +422,8 @@ export function installKeyboard(actions: Action[], ui: UiHooks): void {
     }
     const id = keyId(e);
     if (typing && !id.startsWith("ctrl+")) return;
+    // Inside a text field, undo/redo belong to the field.
+    if (typing && (id === "ctrl+z" || id === "ctrl+shift+z" || id === "ctrl+y")) return;
     // Let buttons keep Space/Enter for activation.
     if (id === "space" && t && (t.tagName === "BUTTON" || t.getAttribute("role") === "switch")) {
       t.blur();
