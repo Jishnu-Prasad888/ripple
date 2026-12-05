@@ -2,6 +2,7 @@
 //! UI. Used by the Tauri app and by `ripple-cli`, so it is testable headless.
 
 pub mod acquisition;
+pub mod bode;
 pub mod capture;
 pub mod engine;
 pub mod logger;
@@ -10,6 +11,7 @@ pub mod render;
 pub mod settings;
 pub mod status;
 
+pub use bode::{BodeParams, ToneOutput};
 pub use engine::{Engine, EngineError};
 pub use logger::{LoggerSummary, StopReason};
 pub use processor::{CalStep, CalibrationResult, RunAction, Sink, Snapshot};

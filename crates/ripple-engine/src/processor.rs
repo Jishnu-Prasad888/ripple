@@ -3,11 +3,15 @@
 //! and runs the auto-set and calibration capture tasks.
 
 use crate::acquisition::{AcqCommand, AcqEvent};
+use crate::bode::{self, BodeParams, ToneOutput};
 use crate::capture::{MARGIN, Record, Recorder, TriggerSpec, Window};
 use crate::logger::{Logger, LoggerSummary, StopReason};
 use crate::render::Renderer;
 use crate::settings::{EdgeSel, Settings, TriggerMode};
-use crate::status::{Badge, BadgeLevel, History, LoggerStatus, RunState, Source, Status, codes};
+use crate::status::{
+    Badge, BadgeLevel, BodePoint, BodeStatus, History, LoggerStatus, RunState, Source, Status,
+    codes,
+};
 use crossbeam_channel::{Receiver, Sender};
 use ripple_core::calibration::{Calibration, VoltLut};
 use ripple_core::device::DeviceInfo;
@@ -104,6 +108,12 @@ pub enum ProcCommand {
         reply: Sender<Result<(), String>>,
     },
     LoggerStop(Sender<Result<LoggerSummary, String>>),
+    BodeStart {
+        params: BodeParams,
+        output: Box<dyn ToneOutput>,
+        reply: Sender<Result<(), String>>,
+    },
+    BodeStop,
     Shutdown,
 }
 
@@ -131,6 +141,20 @@ enum Task {
         results: Vec<CalGainResult>,
         restore: Mode,
     },
+    Bode(Box<BodeTask>),
+}
+
+/// A Bode sweep in progress.
+struct BodeTask {
+    output: Box<dyn ToneOutput>,
+    params: BodeParams,
+    freqs: Vec<f64>,
+    idx: usize,
+    /// Hardware gains, adapted as the sweep goes.
+    gains: [Gain; 2],
+    /// Re-measurements of the current frequency so far.
+    retries: u8,
+    restore: Mode,
 }
 
 struct Collect {
@@ -204,6 +228,8 @@ pub struct Processor {
     seg_bytes: u64,
     /// The last recording's outcome, shown as a badge for a while.
     logger_note: Option<(BadgeLevel, String, Instant)>,
+    /// The last Bode sweep, null until one is started.
+    bode: Option<BodeStatus>,
 }
 
 impl Processor {
@@ -265,6 +291,7 @@ impl Processor {
             logger: None,
             seg_bytes: 0,
             logger_note: None,
+            bode: None,
         }
     }
 
@@ -424,6 +451,22 @@ impl Processor {
                     self.stop_logger(StopReason::Requested, None, Some(reply));
                 } else {
                     let _ = reply.send(Err("the logger is not recording".into()));
+                }
+            }
+            ProcCommand::BodeStart {
+                params,
+                output,
+                reply,
+            } => {
+                let r = self.start_bode(params, output);
+                let _ = reply.send(r);
+                self.emit_status();
+            }
+            ProcCommand::BodeStop => {
+                if matches!(self.task, Some(Task::Bode(_))) {
+                    self.collect = None;
+                    self.finish_task(Ok(()));
+                    self.emit_status();
                 }
             }
             ProcCommand::Shutdown => return false,
@@ -1010,6 +1053,7 @@ impl Processor {
                 text: "Two channels: rate limited to 15 MS/s (turn CH2 off for 30 MS/s)".into(),
             });
         }
+        s.bode.clone_from(&self.bode);
         s.logger = self.logger.as_ref().filter(|l| !l.stopping).map(|l| {
             let samples = l.shared.samples.load(Ordering::Relaxed);
             LoggerStatus {
@@ -1341,6 +1385,7 @@ impl Processor {
                     let _ = reply.send(Ok(res));
                 }
             }
+            Some(Task::Bode(b)) => self.bode_point(&c, b),
             None => {}
         }
     }
@@ -1353,6 +1398,7 @@ impl Processor {
         self.applied = None;
         let restore = match &task {
             Task::Autoset { restore, .. } | Task::Cal { restore, .. } => *restore,
+            Task::Bode(b) => b.restore,
         };
         self.reconfigure();
         self.update_trigger();
@@ -1372,6 +1418,13 @@ impl Processor {
             Task::Cal { reply, .. } => {
                 if let Err(e) = result {
                     let _ = reply.send(Err(e));
+                }
+            }
+            Task::Bode(mut b) => {
+                b.output.stop();
+                if let Some(st) = &mut self.bode {
+                    st.running = false;
+                    st.error = result.err();
                 }
             }
         }
@@ -1523,6 +1576,135 @@ impl Processor {
             l.join();
         }
         self.logger = None;
+    }
+}
+
+// ----- Bode plot -------------------------------------------------------------
+
+impl Processor {
+    fn start_bode(
+        &mut self,
+        params: BodeParams,
+        output: Box<dyn ToneOutput>,
+    ) -> Result<(), String> {
+        if self.logging() {
+            return Err("not while the data logger is recording".into());
+        }
+        if self.task.is_some() {
+            return Err("busy".into());
+        }
+        if self.forced.is_some() {
+            return Err("the Bode plot needs a live scope".into());
+        }
+        let params = params.normalized()?;
+        let restore = if self.mode == Mode::SingleArmed {
+            Mode::Running
+        } else {
+            self.mode
+        };
+        let cfg = self.desired_config();
+        self.bode = Some(BodeStatus {
+            running: true,
+            progress: 0.0,
+            points: Vec::with_capacity(params.points),
+            error: None,
+        });
+        self.task = Some(Task::Bode(Box::new(BodeTask {
+            output,
+            freqs: params.frequencies(),
+            params,
+            idx: 0,
+            gains: cfg.gain,
+            retries: 0,
+            restore,
+        })));
+        self.next_bode_capture();
+        Ok(())
+    }
+
+    /// Play the current frequency and collect both channels once settled.
+    fn next_bode_capture(&mut self) {
+        let Some(Task::Bode(b)) = &mut self.task else {
+            return;
+        };
+        let f = b.freqs[b.idx];
+        if let Err(e) = b.output.play(f, b.params.amplitude) {
+            self.finish_task(Err(format!("sound output: {e}")));
+            return;
+        }
+        let (rate, need) = bode::capture_plan(f);
+        let settle = b.params.settle_secs;
+        let cfg = DeviceConfig {
+            rate,
+            channels: ChannelCount::Two,
+            gain: b.gains,
+            ..self.desired_config()
+        };
+        self.begin_collect(cfg, need);
+        if let Some(c) = &mut self.collect {
+            let hz = f64::from(rate.hz());
+            c.skip = c.skip.max((settle * hz) as usize);
+            c.deadline = Instant::now() + Duration::from_secs_f64(settle + need as f64 / hz + 5.0);
+        }
+    }
+
+    /// Fit the tone on both channels, record the point, and go on.
+    fn bode_point(&mut self, c: &Collect, mut b: Box<BodeTask>) {
+        // Adapt the gains first: a clipped or tiny signal is re-measured.
+        let mut changed = false;
+        for ch in 0..2 {
+            let (lo, hi) = ripple_dsp::decimate::raw_minmax(&c.data[ch]);
+            if let Some(g) = bode::better_gain(b.gains[ch], lo, hi) {
+                b.gains[ch] = g;
+                changed = true;
+            }
+        }
+        if changed && b.retries < bode::MAX_RETRIES {
+            b.retries += 1;
+            self.task = Some(Task::Bode(b));
+            self.next_bode_capture();
+            return;
+        }
+        let f = b.freqs[b.idx];
+        let rate = f64::from(c.config.rate.hz());
+        let volts: Vec<Vec<f32>> = (0..2)
+            .map(|ch| {
+                let cs = &self.settings.channels[ch];
+                let lut = VoltLut::new(
+                    self.calibration.get(ch, c.config.gain[ch]),
+                    c.config.gain[ch],
+                    c.config.rate.hz(),
+                    f32::from(cs.probe.max(1)),
+                );
+                c.data[ch].iter().map(|&x| lut.volts(x)).collect()
+            })
+            .collect();
+        let point = ripple_dsp::tone::transfer(&volts[0], &volts[1], f, rate);
+        b.idx += 1;
+        b.retries = 0;
+        let n = b.freqs.len();
+        if let Some(st) = &mut self.bode {
+            st.progress = b.idx as f64 / n as f64;
+            if let Some((gain_db, phase_deg)) = point {
+                st.points.push(BodePoint {
+                    freq: f,
+                    gain_db,
+                    phase_deg,
+                });
+            }
+        }
+        self.task = Some(Task::Bode(b));
+        if self.bode.as_ref().is_some_and(|s| s.progress >= 1.0) {
+            let none = self.bode.as_ref().is_some_and(|s| s.points.is_empty());
+            self.finish_task(if none {
+                Err("no tone found on CH1 and CH2".into())
+            } else {
+                Ok(())
+            });
+        } else {
+            self.next_bode_capture();
+        }
+        self.emit_status();
     }
 }
 

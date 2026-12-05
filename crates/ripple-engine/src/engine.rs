@@ -2,6 +2,7 @@
 //! threads and offers a small blocking API to the app and the CLI.
 
 use crate::acquisition::{self, AcqCommand};
+use crate::bode::{BodeParams, ToneOutput};
 use crate::capture::Record;
 use crate::logger::LoggerSummary;
 use crate::processor::{
@@ -220,6 +221,26 @@ impl Engine {
     pub fn logger_stop(&self) -> Result<LoggerSummary> {
         self.ask(ProcCommand::LoggerStop, Duration::from_secs(30))?
             .map_err(EngineError::Failed)
+    }
+
+    /// Start a Bode sweep: `output` plays each tone into the device under
+    /// test and CH1, whose output goes to CH2. Progress and points arrive in
+    /// `Status.bode`; the previous configuration is restored afterwards.
+    pub fn bode_start(&self, params: BodeParams, output: Box<dyn ToneOutput>) -> Result<()> {
+        self.ask(
+            |reply| ProcCommand::BodeStart {
+                params,
+                output,
+                reply,
+            },
+            Duration::from_secs(5),
+        )?
+        .map_err(EngineError::Failed)
+    }
+
+    /// Abort a running Bode sweep (the points so far are kept).
+    pub fn bode_stop(&self) -> Result<()> {
+        self.send(ProcCommand::BodeStop)
     }
 
     pub fn shutdown(mut self) {

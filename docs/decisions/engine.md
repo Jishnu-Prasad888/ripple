@@ -36,3 +36,22 @@ thumbnails, INDX, TAIL) on a normal stop; after a write error it writes
 nothing more, and the file opens up to its last whole chunk. Chunks hold
 0.25 s of samples (4 Ki–1 Mi per channel), so a crash loses at most about a
 quarter of a second.
+
+## Bode sweep: a capture task with its own gain ranging
+
+The sweep is a capture task like auto-set: it takes over the stream,
+reconfigures the device per frequency, and restores the previous
+configuration and run state at the end (or on `bode_stop`, keeping the
+points measured so far). At each frequency it plays the tone, skips
+`settle_secs` (default 0.25 s, for sound-card latency), and fits the tone on
+at least 10 periods and 20 000 samples per channel at about 250 samples per
+period (100 kS/s–1 MS/s), so the 3-parameter least-squares fit
+(`ripple_dsp::tone`) is far below the 0.5 dB / 5° target even with 8-bit
+codes (0.002 dB / 0.02° in the RC test). Both channels start on the gains
+the user's V/div selects; a clipped channel steps to a less sensitive gain
+and one using under a fifth of the range to a more sensitive one, and the
+point is re-measured (at most three times). Gains carry over to the next
+frequency, which follows a low-pass's falling output. `ToneOutput::play`
+is called on the processing thread, so implementations hand the work to an
+audio thread and return at once. The sweep refuses to run while the logger
+records, during another task, or on a replayed file.
