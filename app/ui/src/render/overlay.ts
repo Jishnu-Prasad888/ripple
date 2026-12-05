@@ -1003,7 +1003,7 @@ export class Overlay {
         const vx1 = Math.min(x1, r.x + r.w);
         const room = vx1 - vx0 - 2 * inset - 2 * d;
         if (room < cw) continue;
-        for (const t of annotationTexts(a.code, a.value, dec.format, bits)) {
+        for (const t of annotationTexts(a.code, a.value, dec.format, bits, { span: a.t1 - a.t0, servo: dec.kind === "pwm" && dec.pwm.servo })) {
           if (t.length * cw <= room) {
             ctx.fillStyle = text;
             ctx.fillText(t, (vx0 + vx1) / 2, ym + 0.5 * d);

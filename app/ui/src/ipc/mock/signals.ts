@@ -7,8 +7,8 @@
 // CH2 on a ×10 probe shows an over-compensated probe.
 
 import { pickGain } from "../defaults";
-import { ANN_ERRORS, type ChannelSettings, type Settings } from "../types";
-import { i2cTraffic, prbsTraffic, spiTraffic, Traffic, uartTraffic } from "./protocols";
+import { ANN_DATA, ANN_ERRORS, type ChannelSettings, type DecoderSettings, type Settings } from "../types";
+import { canTraffic, i2cTraffic, necTraffic, onewireTraffic, prbsTraffic, pwmTraffic, spiTraffic, Traffic, uartTraffic, ws2812Traffic } from "./protocols";
 
 /** CH1: 1 kHz sine, 1.6 Vpp, with a little 3rd harmonic. */
 export function ch1Clean(t: number): number {
@@ -102,14 +102,14 @@ export class SignalModel {
     this.calHz = s.calOutputHz;
     this.comp = [0, s.channels[1].probe === 10 ? 0.08 : 0];
     this.glitchCh = s.analysis.mask.enabled ? s.analysis.mask.source : -1;
-    const key = JSON.stringify([s.decoders.map((d) => [d.enabled, d.kind, d.uart, d.i2c, d.spi]), s.analysis.eye.enabled, s.analysis.eye.source]);
+    const key = JSON.stringify([s.decoders.map((d) => [d.enabled, d.kind, d.uart, d.i2c, d.spi, d.onewire, d.ws2812, d.nec, d.pwm, d.can]), s.analysis.eye.enabled, s.analysis.eye.source]);
     if (key === this.key) return;
     this.key = key;
     this.drive[0] = this.drive[1] = null;
     this.lanes[0] = this.lanes[1] = null;
     s.decoders.forEach((d, lane) => {
       if (!d.enabled) return;
-      const tr = d.kind === "uart" ? uartTraffic(d.uart) : d.kind === "i2c" ? i2cTraffic(d.i2c) : spiTraffic(d.spi);
+      const tr = traffic(d);
       if (!tr) return;
       const chans = ([0, 1] as const).filter((c) => tr.drives(c));
       if (chans.some((c) => this.drive[c] !== null)) {
@@ -198,7 +198,7 @@ export class SignalModel {
       const lane = this.lanes[t.decode.lane];
       if (!lane) return null;
       const d = t.decode;
-      return lane.nextItem(t0, (it) => (d.match === "any" ? true : d.match === "error" ? ANN_ERRORS.includes(it.code) : it.value === d.value && !ANN_ERRORS.includes(it.code)));
+      return lane.nextItem(t0, (it) => (d.match === "any" ? ANN_DATA.includes(it.code) || ANN_ERRORS.includes(it.code) : d.match === "error" ? ANN_ERRORS.includes(it.code) : it.value === d.value && ANN_DATA.includes(it.code)));
     }
     const src = t.source;
     const driven = src === 2 ? this.drive[s.math.a] : this.drive[src];
@@ -233,5 +233,26 @@ export class SignalModel {
       prev = v;
     }
     return null;
+  }
+}
+
+function traffic(d: DecoderSettings): Traffic | null {
+  switch (d.kind) {
+    case "uart":
+      return uartTraffic(d.uart);
+    case "i2c":
+      return i2cTraffic(d.i2c);
+    case "spi":
+      return spiTraffic(d.spi);
+    case "onewire":
+      return onewireTraffic(d.onewire);
+    case "ws2812":
+      return ws2812Traffic(d.ws2812);
+    case "nec":
+      return necTraffic(d.nec);
+    case "pwm":
+      return pwmTraffic(d.pwm);
+    case "can":
+      return canTraffic(d.can);
   }
 }

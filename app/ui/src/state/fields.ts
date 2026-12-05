@@ -47,7 +47,7 @@ export function field(id: string): FieldDef | null {
       },
     };
   }
-  if (id.startsWith("baud:") || id.startsWith("spibits:") || id.startsWith("gap:") || id.startsWith("thr:")) return decoderField(id);
+  if (id.startsWith("baud:") || id.startsWith("canrate:") || id.startsWith("spibits:") || id.startsWith("gap:") || id.startsWith("thr:")) return decoderField(id);
   if (id.startsWith("offset:")) {
     const ch = chanOf(id);
     const get = (s: Settings) => (ch === 2 ? s.math.offset : s.channels[ch].offset);
@@ -254,6 +254,7 @@ export function field(id: string): FieldDef | null {
   return null;
 }
 
+export const CAN_RATES: readonly number[] = [10000, 20000, 50000, 83333, 100000, 125000, 250000, 500000, 800000, 1e6];
 export const BAUD_RATES: readonly number[] = [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 250000, 460800, 500000, 921600, 1e6, 2e6, 3e6];
 
 function laneOf(id: string): 0 | 1 {
@@ -274,6 +275,19 @@ function decoderField(id: string): FieldDef | null {
         const b = d(s).uart.baud;
         const next = dir > 0 ? BAUD_RATES.find((r) => r > b * 1.0001) : [...BAUD_RATES].reverse().find((r) => r < b * 0.9999);
         if (next !== undefined) d(s).uart.baud = next;
+      },
+    };
+  }
+  if (kind === "canrate") {
+    return {
+      label: "Bit rate",
+      unit: "b/s",
+      get: (s) => d(s).can.bitrate,
+      set: (s, v) => (d(s).can.bitrate = clamp(Math.round(v), 1000, 1e6)),
+      step: (s, dir) => {
+        const b = d(s).can.bitrate;
+        const next = dir > 0 ? CAN_RATES.find((r) => r > b * 1.0001) : [...CAN_RATES].reverse().find((r) => r < b * 0.9999);
+        if (next !== undefined) d(s).can.bitrate = next;
       },
     };
   }

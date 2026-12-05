@@ -12,6 +12,11 @@ export function defaultDecoder(): DecoderSettings {
     uart: { channel: 0, baud: 115200, dataBits: 8, parity: "none", stopBits: 1, idleLow: false },
     i2c: { scl: 0, sda: 1 },
     spi: { clk: 0, data: 1, cpol: 0, cpha: 0, bits: 8, msbFirst: true, gap: 10e-6 },
+    onewire: { channel: 0 },
+    ws2812: { channel: 0 },
+    nec: { channel: 0, activeLow: true },
+    pwm: { channel: 0, activeLow: false, servo: false },
+    can: { channel: 0, bitrate: 500000, invert: false },
   };
 }
 

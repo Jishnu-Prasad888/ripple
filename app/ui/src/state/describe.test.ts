@@ -109,6 +109,19 @@ describe("annotation formatting", () => {
     expect(err[err.length - 1]).toBe("!");
   });
 
+  it("words the v3 protocols", () => {
+    expect(annotationTexts(Ann.WS_LED, 0xff8000, "hex")).toEqual(["#FF8000", "FF8000"]);
+    expect(annotationTexts(Ann.NEC_COMMAND, 0x08, "hex")[0]).toBe("Cmd 0x08");
+    expect(annotationTexts(Ann.NEC_ADDRESS, 0x1234, "hex")[0]).toBe("Addr 0x1234");
+    expect(annotationTexts(Ann.CAN_ID, 0x123, "hex")[0]).toBe("ID 0x123");
+    expect(annotationTexts(Ann.CAN_DLC, 0x104, "hex")[0]).toBe("RTR DLC 4");
+    expect(annotationTexts(Ann.PWM_PERIOD, 2500, "hex", 8, { span: 1e-3 })[0]).toBe("25 % 1 kHz");
+    expect(annotationTexts(Ann.PWM_PERIOD, 750, "hex", 8, { span: 20e-3, servo: true })[0]).toBe("1500 µs");
+    expect(annotationStyle(Ann.CAN_CRC_ERROR)).toBe("error");
+    expect(annotationStyle(Ann.CAN_ID)).toBe("addr");
+    expect(annotationStyle(Ann.OW_RESET)).toBe("frame");
+  });
+
   it("styles codes by meaning", () => {
     expect(annotationStyle(Ann.UART_DATA)).toBe("data");
     expect(annotationStyle(Ann.UART_PARITY)).toBe("error");

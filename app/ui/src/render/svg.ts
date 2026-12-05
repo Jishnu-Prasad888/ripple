@@ -213,7 +213,7 @@ export function buildSvg(o: SvgInput): string {
         const fill = st === "error" ? p.error : st === "frame" || st === "ack" ? p.textFaint : color;
         out.push(`<rect x="${n2(ax0)}" y="${r.y + 3}" width="${n2(Math.max(1, ax1 - ax0))}" height="${r.h - 6}" rx="3" fill="${fill}" fill-opacity="${fillOp}" stroke="${stroke}" stroke-width="0.8"/>`);
         const room = ax1 - ax0 - 6;
-        const t = annotationTexts(a.code, a.value, dec.format, decoderBits(dec)).find((x) => x.length * 6.6 <= room);
+        const t = annotationTexts(a.code, a.value, dec.format, decoderBits(dec), { span: a.t1 - a.t0, servo: dec.kind === "pwm" && dec.pwm.servo }).find((x) => x.length * 6.6 <= room);
         if (t) out.push(text((ax0 + ax1) / 2, r.y + r.h / 2 + 4, t, st === "error" ? p.error : p.text, "middle"));
       }
       out.push("</g>");

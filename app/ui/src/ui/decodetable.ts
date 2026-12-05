@@ -3,7 +3,8 @@
 
 import { readAnnotations, type Annotation } from "../ipc/frame";
 import type { App } from "../state/app";
-import { annotationName, decoderBits, decoderName, formatValue, isAnnotationError } from "../state/describe";
+import { Ann, type DecoderSettings } from "../ipc/types";
+import { annotationLong, annotationName, annotationStyle, decoderBits, decoderName, formatValue, isAnnotationError } from "../state/describe";
 import { centreOn } from "../state/tools";
 import { formatSI } from "../util/si";
 import { h, setText, toggleClass } from "./dom";
@@ -118,7 +119,7 @@ export class DecodeTable {
           { class: err ? "err" : "", tabindex: paused ? "0" : "-1" },
           h("td", { class: "num" }, formatSI(a.t0, "s", { sig: 4 })),
           h("td", {}, annotationName(a.code)),
-          h("td", { class: "num" }, valueText(a, dec.format, bits)),
+          h("td", { class: "num" }, valueText(a, dec, bits)),
           h("td", { class: "dt-flag" }, err ? "error" : ""),
         );
         if (paused) {
@@ -137,9 +138,19 @@ export class DecodeTable {
   }
 }
 
-function valueText(a: Annotation, fmt: Parameters<typeof formatValue>[1], bits: number): string {
-  const n = annotationName(a.code);
-  if (n === "Start" || n === "Stop" || n === "Repeated start" || n === "ACK" || n === "NACK" || n === "Break") return "";
-  if (n === "Address") return `${formatValue(a.value >> 1, fmt === "ascii" || fmt === "bin" ? "hex" : fmt, 7)} ${a.value & 1 ? "R" : "W"}`;
+/** Codes whose text carries no value of their own. */
+const NO_VALUE: readonly number[] = [Ann.UART_BREAK, Ann.I2C_NACK, Ann.CAN_NACK, Ann.CAN_STUFF_ERROR, Ann.CAN_CRC];
+
+function valueText(a: Annotation, dec: DecoderSettings, bits: number): string {
+  const fmt = dec.format;
+  const st = annotationStyle(a.code);
+  if (a.code === Ann.I2C_ADDRESS) return `${formatValue(a.value >> 1, fmt === "ascii" || fmt === "bin" ? "hex" : fmt, 7)} ${a.value & 1 ? "R" : "W"}`;
+  if (a.code === Ann.CAN_DLC) return String(a.value & 0xf) + (a.value & 0x100 ? " remote" : "");
+  if (st === "ack" || NO_VALUE.includes(a.code) || (st === "frame" && a.code !== Ann.CAN_DLC)) return "";
+  if (a.code >= Ann.OW_RESET && a.code !== Ann.OW_DATA && a.code !== Ann.CAN_DATA) {
+    // Strip the label the lane shows ("Cmd 0x08" → "0x08").
+    const t = annotationLong(a.code, a.value, fmt, bits, { span: a.t1 - a.t0, servo: dec.kind === "pwm" && dec.pwm.servo });
+    return t.replace(/^(Addr|Cmd|ID|ExtID|CRC) /, "");
+  }
   return formatValue(a.value, fmt, bits);
 }

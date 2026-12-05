@@ -283,7 +283,8 @@ export interface ZoomSettings {
   factor: number;
 }
 
-export type DecoderKind = "uart" | "i2c" | "spi";
+/** v3 adds onewire, ws2812, nec, pwm and can. */
+export type DecoderKind = "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can";
 export type DecoderFormat = "hex" | "dec" | "ascii" | "bin";
 
 export interface UartSettings {
@@ -311,6 +312,32 @@ export interface SpiSettings {
   gap: number;
 }
 
+/** One-line decoders: 1-Wire and WS2812 (v3). */
+export interface LineDecoderSettings {
+  channel: ChannelIndex;
+}
+
+export interface NecSettings {
+  channel: ChannelIndex;
+  /** Marks are low (an IR receiver module's output). */
+  activeLow: boolean;
+}
+
+export interface PwmSettings {
+  channel: ChannelIndex;
+  activeLow: boolean;
+  /** Show pulse widths in µs (hobby servos). Frontend only. */
+  servo: boolean;
+}
+
+export interface CanSettings {
+  channel: ChannelIndex;
+  /** Bits per second, 1 k–1 M. */
+  bitrate: number;
+  /** Dominant is high. */
+  invert: boolean;
+}
+
 export interface DecoderSettings {
   enabled: boolean;
   kind: DecoderKind;
@@ -321,6 +348,11 @@ export interface DecoderSettings {
   uart: UartSettings;
   i2c: I2cSettings;
   spi: SpiSettings;
+  onewire: LineDecoderSettings;
+  ws2812: LineDecoderSettings;
+  nec: NecSettings;
+  pwm: PwmSettings;
+  can: CanSettings;
 }
 
 export interface AnalysisSettings {
@@ -506,10 +538,34 @@ export const Ann = {
   I2C_NACK: 16,
   SPI_DATA: 20,
   SPI_INCOMPLETE: 21,
+  OW_RESET: 30,
+  OW_PRESENCE: 31,
+  OW_DATA: 32,
+  WS_LED: 40,
+  WS_RESET: 41,
+  NEC_ADDRESS: 50,
+  NEC_COMMAND: 51,
+  NEC_REPEAT: 52,
+  NEC_ERROR: 53,
+  /** Value: duty cycle in 0.01 %. */
+  PWM_PERIOD: 60,
+  CAN_ID: 70,
+  CAN_EXT_ID: 71,
+  /** Value: DLC, bit 8 set for a remote frame. */
+  CAN_DLC: 72,
+  CAN_DATA: 73,
+  CAN_CRC: 74,
+  CAN_CRC_ERROR: 75,
+  CAN_ACK: 76,
+  CAN_NACK: 77,
+  CAN_STUFF_ERROR: 78,
 } as const;
 
 /** Codes that count as errors for `decode` triggers. */
-export const ANN_ERRORS: readonly number[] = [1, 2, 3, 16, 21];
+export const ANN_ERRORS: readonly number[] = [1, 2, 3, 16, 21, 53, 75, 77, 78];
+
+/** Codes that carry a data value (matched by `decode` triggers on a value). */
+export const ANN_DATA: readonly number[] = [0, 13, 14, 20, 32, 40, 50, 51, 70, 71, 73];
 
 export const SPECTRUM_DB = 1;
 

@@ -2,7 +2,7 @@
 // decoded bytes from the annotation lanes, plus next/previous navigation.
 
 import { findSection, type Frame } from "../ipc/frame";
-import { Ann, ANN_ERRORS, SectionKind, type Settings } from "../ipc/types";
+import { Ann, ANN_DATA, ANN_ERRORS, SectionKind, type Settings } from "../ipc/types";
 
 export interface SearchHit {
   /** Seconds from the trigger. */
@@ -33,7 +33,8 @@ export function signalHits(f: Frame | null, s: Settings): HitList {
 
 export type ByteMatch = { kind: "value"; value: number } | { kind: "errors" } | { kind: "any" };
 
-const DATA_CODES: readonly number[] = [Ann.UART_DATA, Ann.I2C_DATA, Ann.SPI_DATA];
+/** Items with a value to match: every data code except the I²C address (matched on 7 bits). */
+const DATA_CODES: readonly number[] = ANN_DATA.filter((c) => c !== Ann.I2C_ADDRESS);
 
 /** Decoded items in decoder lane `lane` that match. I²C addresses match on the 7-bit address. */
 export function byteHits(f: Frame | null, lane: 0 | 1, m: ByteMatch): SearchHit[] {

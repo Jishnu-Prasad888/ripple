@@ -31,6 +31,7 @@ import {
   type Status,
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
+import { decoderName } from "../../state/describe";
 import { Formula, mathUses } from "../../state/formula";
 import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
 import { search, type Query } from "./search";
@@ -890,7 +891,7 @@ export class MockBackend implements Backend {
       if (errs[lane] > 0 && s.decoders[lane].enabled) {
         const d = s.decoders[lane];
         const n = errs[lane];
-        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${d.kind === "i2c" ? "I²C" : d.kind.toUpperCase()}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
+        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${decoderName(d)}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
       }
     }
     const lg = this.logger;
