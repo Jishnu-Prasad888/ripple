@@ -3,6 +3,11 @@
 use ripple_core::hw::{CalOutput, ChannelCount, Coupling, DeviceConfig, Gain, SampleRate};
 use serde::{Deserialize, Serialize};
 
+pub use ripple_dsp::decimate::Interpolation;
+pub use ripple_dsp::fft::{Scale as FftScale, Window as WindowSel};
+pub use ripple_dsp::math::MathOp;
+pub use ripple_dsp::measure::MeasureKind;
+
 pub const DIVS_X: f64 = 10.0;
 pub const DIVS_Y: f64 = 8.0;
 pub const MAX_MEASUREMENTS: usize = 8;
@@ -100,34 +105,6 @@ pub struct Acquisition {
     pub history_budget_mb: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Interpolation {
-    #[default]
-    Sinc,
-    Linear,
-    Dots,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WindowSel {
-    #[default]
-    Hann,
-    Hamming,
-    Blackman,
-    Flattop,
-    Rect,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FftScale {
-    #[default]
-    Db,
-    Linear,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FftSettings {
@@ -148,20 +125,6 @@ pub struct Display {
     pub fft: FftSettings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MathOp {
-    #[default]
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Integrate,
-    Differentiate,
-    Lowpass,
-    Highpass,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MathSettings {
@@ -172,41 +135,6 @@ pub struct MathSettings {
     pub cutoff_hz: f64,
     pub volts_per_div: f64,
     pub offset: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MeasureKind {
-    Vpp,
-    Vmax,
-    Vmin,
-    Vmean,
-    Vrms,
-    Vamp,
-    Vtop,
-    Vbase,
-    Freq,
-    Period,
-    Duty,
-    Rise,
-    Fall,
-    Pwidth,
-    Nwidth,
-    Phase,
-    Delay,
-}
-
-impl MeasureKind {
-    pub fn unit(self) -> &'static str {
-        use MeasureKind::*;
-        match self {
-            Vpp | Vmax | Vmin | Vmean | Vrms | Vamp | Vtop | Vbase => "V",
-            Freq => "Hz",
-            Period | Rise | Fall | Pwidth | Nwidth | Delay => "s",
-            Duty => "%",
-            Phase => "°",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -3,6 +3,7 @@
 
 pub mod acquisition;
 pub mod capture;
+pub mod render;
 pub mod settings;
 pub mod status;
 
