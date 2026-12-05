@@ -29,6 +29,7 @@ export interface UiHooks {
   revealSection(id: string): void;
   openChanges(): void;
   openReport(): void;
+  openAutomation(): void;
   openJitter(): void;
   openTrend(): void;
   openSpectrogram(): void;
@@ -266,6 +267,7 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "setup-save", title: "Save setup as…", group: "Files", keys: ["Ctrl+Shift+S"], run: () => ui.openSetups(true) },
     { id: "setups", title: "Setups: load, save, delete", group: "Files", keys: ["Ctrl+Shift+O"], run: () => ui.openSetups(false) },
     { id: "logger", title: "Data logger", group: "Files", keys: ["Shift+L"], run: () => ui.openLogger() },
+    { id: "automation", title: "Remote control and actions on events…", group: "Files", run: () => ui.openAutomation() },
     { id: "logger-toggle", title: "Start / stop the data logger", group: "Files", keys: ["Shift+R"], run: () => ui.toggleLogger() },
     { id: "save", title: "Save capture…", group: "Files", keys: ["Ctrl+S"], run: () => ui.openSave() },
     { id: "open", title: "Open capture…", group: "Files", keys: ["Ctrl+O"], run: () => ui.openCapture() },

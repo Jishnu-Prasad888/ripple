@@ -11,6 +11,7 @@ import { BodeSheet } from "./ui/bode";
 import { CalibrationWizard } from "./ui/calibration";
 import { ChangeSheet } from "./ui/changesheet";
 import { ReportSheet } from "./ui/reportsheet";
+import { AutomationSheet } from "./ui/automationsheet";
 import { SearchSheet } from "./ui/searchsheet";
 import { DecodeTable } from "./ui/decodetable";
 import { h } from "./ui/dom";
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
   const trend = new TrendSheet(app);
   const spectrogram = new SpectrogramSheet(app);
   const search = new SearchSheet(app);
+  const automation = new AutomationSheet(app);
   const report = new ReportSheet(app, () => {
     const r = scope.el.getBoundingClientRect();
     return { width: r.width, height: r.height };
@@ -95,6 +97,7 @@ async function main(): Promise<void> {
     revealSection: (id) => panel?.reveal(id),
     openChanges: () => changes.toggle(),
     openReport: () => report.toggle(),
+    openAutomation: () => automation.toggle(),
     openJitter: () => jitter.toggle(),
     openTrend: () => trend.toggle(),
     openSpectrogram: () => spectrogram.toggle(),

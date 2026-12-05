@@ -275,3 +275,26 @@ wants a different cut. Both writers were checked against sigrok-cli
 0.7.2 (Ubuntu 24.04 package, extracted without installing): UART
 decodes from the `.sr` and from the `.vcd`, which reads back at the true
 sample rate.
+
+## D18: Remote control in the engine, automation outside Settings (engine, app)
+
+The SCPI server is in the engine behind a small `Host` trait, so the app
+and `ripple-cli serve` share it and the Python module can be tested
+against the simulator without a window. It listens on 127.0.0.1 only,
+is off until turned on, and every change it makes goes through the same
+normalisation as the UI's and is pushed to the UI as an event, so the
+screen never disagrees with the engine. The protocol is SCPI-shaped
+rather than full SCPI (no `;` chains, no `*ESR` status model): the
+headers people expect from bench scopes work, and anything else is
+reachable as JSON by settings path, which needs no new header for each
+future setting. A query that fails still answers one line (`ERR …`), so
+a client never hangs waiting for a reply that will not come.
+
+Event actions live in the app, which owns the captures directory, and
+read events from the status stream (a new triggered record, a rise in
+mask failures). Their configuration is in its own file, changed only by
+UI commands: if it were part of `Settings`, a remote client, a saved
+setup or a capture's stored view could turn on running a shell command.
+Commands run through `sh -c`, are off by default, are skipped while the
+previous run is still going, and all actions honour a minimum interval
+of at least 0.5 s.

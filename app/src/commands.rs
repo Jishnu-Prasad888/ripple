@@ -1,5 +1,6 @@
 //! Tauri commands: the frontend's API, specified in `docs/IPC.md`.
 
+use crate::automation::{ActionsConfig, AppEvent, AutomationState, RemoteConfig};
 use crate::setups::{self, SetupInfo};
 use crate::state::{self, AppState, Channels, SourceMode, lock};
 use crate::{audio, paths};
@@ -17,8 +18,17 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 #[tauri::command]
-pub fn subscribe(state: State<'_, AppState>, frames: Channel<Response>, status: Channel<Status>) {
-    *lock(&state.channels) = Some(Channels { frames, status });
+pub fn subscribe(
+    state: State<'_, AppState>,
+    frames: Channel<Response>,
+    status: Channel<Status>,
+    events: Channel<AppEvent>,
+) {
+    *lock(&state.channels) = Some(Channels {
+        frames,
+        status,
+        events,
+    });
 }
 
 #[tauri::command]
@@ -507,4 +517,24 @@ pub async fn sigrok_decode(
     })
     .await
     .map_err(err)?
+}
+
+#[tauri::command]
+pub fn get_automation(state: State<'_, AppState>) -> AutomationState {
+    state.automation.state()
+}
+
+/// Turn the remote-control server on or off (v3).
+#[tauri::command]
+pub fn set_remote(state: State<'_, AppState>, remote: RemoteConfig) -> CmdResult<AutomationState> {
+    state.automation.set_remote(remote)
+}
+
+/// Event actions (v3). Only the UI can change these.
+#[tauri::command]
+pub fn set_actions(
+    state: State<'_, AppState>,
+    actions: ActionsConfig,
+) -> CmdResult<AutomationState> {
+    state.automation.set_actions(actions)
 }

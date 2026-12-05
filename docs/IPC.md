@@ -206,7 +206,7 @@ rejected promise with a string message.
 
 | Command | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `subscribe` | `{ frames: Channel<ArrayBuffer>, status: Channel<Status> }` | `void` | Call once at start-up |
+| `subscribe` | `{ frames: Channel<ArrayBuffer>, status: Channel<Status>, events: Channel<AppEvent> }` | `void` | Call once at start-up. `events` is v3 (see "Remote control and event actions") |
 | `get_settings` | — | `Settings` | Persisted settings from the last session |
 | `apply_settings` | `{ settings }` | `Settings` | Normalised |
 | `run_control` | `{ action: "run" \| "stop" \| "single" \| "toggle_pause" }` | `void` | `toggle_pause` = Space |
@@ -470,6 +470,75 @@ the measurements (with mean, min, max, σ and count when statistics are
 on), the setup, and the settings that differ from the defaults. A print
 stylesheet sets A4 and keeps figures, tables and rows whole; the file's
 own "Print / PDF" button is hidden on paper.
+
+### Remote control and event actions (v3)
+
+Both are set up from the UI only, with the commands below, and kept in
+`~/.config/ripple/automation.toml`, not in `Settings`: a remote client
+can change the scope, but it cannot turn on running a command.
+
+| Command | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `get_automation` | — | `AutomationState` | |
+| `set_remote` | `{ remote: RemoteConfig }` | `AutomationState` | Starts, stops or moves the server; a port in use shows in `remoteError` |
+| `set_actions` | `{ actions: ActionsConfig }` | `AutomationState` | `minInterval` is clamped to ≥ 0.5 s |
+
+```ts
+interface RemoteConfig { enabled: boolean; port: number }            // default off, 5025
+type ActionEvent = "trigger" | "mask-fail";
+interface ActionsConfig {
+  enabled: boolean; on: ActionEvent;
+  save: boolean;          // record to ~/Documents/Ripple/ripple_<event>_<timestamp>.ripple, tagged "action"
+  beep: boolean;          // the UI beeps
+  runCommand: boolean;    // default false
+  command: string;        // sh -c, with RIPPLE_EVENT and RIPPLE_FILE set; skipped while the last run is still going
+  minInterval: number;    // seconds between actions; events in between are dropped
+}
+interface AutomationState { remote: RemoteConfig; actions: ActionsConfig;
+  listening: string | null; clients: number; remoteError: string | null;
+  fired: number; lastError: string | null }
+type AppEvent =
+  | { kind: "settings"; settings: Settings }   // a remote client changed them; the UI shows them
+  | { kind: "action"; event: ActionEvent; beep: boolean; saved: string | null; command: boolean; error: string | null };
+```
+
+A trigger event is a new record that a trigger made: one shown while
+the state is `triggered`, or the single shot the engine pauses on.
+Records from Auto without a trigger, roll mode and history browsing are
+not events. A mask failure is any rise in `Status.mask.failed`.
+
+#### Remote commands
+
+The server listens on 127.0.0.1 only (`ripple-cli serve` runs it
+without a window). One command per line. Headers are case-insensitive
+and take the short or the long form; the leading colon is optional. A
+query always gets one reply line, or `ERR <code>,"<message>"` if it
+failed. A command without `?` sends no reply; its error queues for
+`SYSTem:ERRor?` (`0,"No error"` when empty; at most 16 are kept).
+Numbers come back in NR3 form (`5.000000E-1`); `9.91E37` means "cannot
+be measured".
+
+| Header | Form | Meaning |
+| --- | --- | --- |
+| `*IDN?` | query | `Ripple,<model>,<serial>,<version>` |
+| `*OPC?` | query | `1` |
+| `*RST`, `*CLS` | command | Default settings; clear the error queue |
+| `:RUN`, `:STOP`, `:SINGle`, `:AUToscale` (`:AUTOSET`) | command | Run control and autoset |
+| `:TRIGger:STATus?` | query | Run state in capitals, e.g. `TRIGGERED`, `PAUSED` (a held single shot) |
+| `:ACQuire:SRATe?`, `:ACQuire:POINts?` | query | Sample rate; samples per channel (the expected length before the first record) |
+| `:ACQuire:COUNt?` | query | `Status.recordSeq`: 0 until the first record, then changes with every record shown |
+| `:CHANnel<n>:SCALe`, `:OFFSet`, `:COUPling DC\|AC`, `:PROBe`, `:DISPlay ON\|OFF`, `:INVert ON\|OFF` | both | `channels[n-1]` |
+| `:TIMebase:SCALe`, `:TIMebase:DELay` (`:POSition`) | both | `timebase` |
+| `:TRIGger:MODE AUTO\|NORMal\|SINGle`, `:SOURce CHAN1\|CHAN2`, `:LEVel`, `:SLOPe POS\|NEG`, `:POSition` | both | `trigger`; `:TRIGger:EDGE:…` works too |
+| `:SETTings? [path]` | query | All settings as JSON, or one value by dotted path (`channels.0.voltsPerDiv`) |
+| `:SETTings <path> <json>` / `:SETTings {…}` | command | One value (a bare word is a string) or all settings; normalised like `apply_settings` |
+| `:MEASure? <kind>[,CHAN<n>]` | query | A measurement kind from "Measurements" over the whole record on screen; phase, delay and power compare with the other channel |
+| `:WAVeform:PREamble?` | query | JSON `{ channels, points, rate, dt, triggerIndex, t0, format: "float32le", units: "V" }`; `t0` is the first sample's time from the trigger |
+| `:WAVeform:DATA? [CHAN<n>]` | query | IEEE 488.2 block `#<digits><length>` of float32 LE volts at the probe tip, then a newline |
+
+Changes made remotely reach the UI as a `settings` event and can be
+undone there. `python/ripple_remote.py` wraps all of this (standard
+library only); `python/tests` runs it against `ripple-cli serve --demo`.
 
 `error` marks annotation classes whose id contains "err" or "warn".
 

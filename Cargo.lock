@@ -3395,6 +3395,8 @@ dependencies = [
  "clap",
  "hantek-usb",
  "ripple-core",
+ "ripple-engine",
+ "ripple-sim",
  "tracing",
  "tracing-subscriber",
 ]

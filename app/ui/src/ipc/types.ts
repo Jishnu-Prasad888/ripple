@@ -501,6 +501,43 @@ export type RunAction = "run" | "stop" | "single" | "toggle_pause";
 /** v3 adds sigrok sessions (`sr`) and Value Change Dumps (`vcd`). */
 export type ExportFormat = "csv" | "npy" | "wav" | "sr" | "vcd";
 
+// ---- v3: remote control and event actions ----
+
+export interface RemoteConfig {
+  enabled: boolean;
+  port: number;
+}
+
+export type ActionEvent = "trigger" | "mask-fail";
+
+export interface ActionsConfig {
+  enabled: boolean;
+  on: ActionEvent;
+  save: boolean;
+  beep: boolean;
+  /** Off until the user turns it on; never reachable remotely. */
+  runCommand: boolean;
+  command: string;
+  /** Seconds, at least 0.5. */
+  minInterval: number;
+}
+
+export interface AutomationState {
+  remote: RemoteConfig;
+  actions: ActionsConfig;
+  /** "127.0.0.1:5025" while listening. */
+  listening: string | null;
+  clients: number;
+  remoteError: string | null;
+  fired: number;
+  lastError: string | null;
+}
+
+/** Pushed by the backend on the events channel. */
+export type AppEvent =
+  | { kind: "settings"; settings: Settings }
+  | { kind: "action"; event: ActionEvent; beep: boolean; saved: string | null; command: boolean; error: string | null };
+
 export interface CaptureInfo {
   path: string;
   name: string;

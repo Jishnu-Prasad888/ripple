@@ -8,6 +8,7 @@ pub mod decoding;
 pub mod engine;
 pub mod logger;
 pub mod processor;
+pub mod remote;
 pub mod render;
 pub mod settings;
 pub mod sigrok;

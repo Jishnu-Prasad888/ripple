@@ -2,6 +2,9 @@
 // runs (and can be demoed) with plain `npm run dev`.
 
 import type {
+  ActionsConfig,
+  AppEvent,
+  AutomationState,
   BodeRequest,
   CalibrationResult,
   CalibrationStep,
@@ -9,6 +12,7 @@ import type {
   ChannelIndex,
   ExportFormat,
   MeasureChannel,
+  RemoteConfig,
   RunAction,
   SigrokDecoded,
   SigrokStatus,
@@ -23,7 +27,7 @@ export type SaveKind = ExportFormat | "ripple" | "svg" | "html";
 export interface Backend {
   readonly kind: "tauri" | "mock";
   /** Start receiving frames (raw ArrayBuffers) and status objects. */
-  subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void): Promise<void>;
+  subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void, onEvent?: (e: AppEvent) => void): Promise<void>;
   getSettings(): Promise<Settings>;
   applySettings(settings: Settings): Promise<Settings>;
   runControl(action: RunAction): Promise<void>;
@@ -45,6 +49,10 @@ export interface Backend {
   saveSvg(svg: string, path: string | null): Promise<string>;
   /** Write an HTML report (v3); null = the captures directory. */
   saveReport(html: string, path: string | null): Promise<string>;
+  /** v3: remote control and event actions. */
+  getAutomation(): Promise<AutomationState>;
+  setRemote(remote: RemoteConfig): Promise<AutomationState>;
+  setActions(actions: ActionsConfig): Promise<AutomationState>;
   listSetups(): Promise<SetupInfo[]>;
   saveSetup(name: string): Promise<void>;
   loadSetup(name: string): Promise<Settings>;
