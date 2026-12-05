@@ -355,7 +355,12 @@ mod tests {
         assert_eq!(Gain::for_volts_per_div(0.1), Gain::X10);
         assert!(!Gain::X10.is_native_volts_per_div(0.02));
         assert!(!Gain::X10.is_native_volts_per_div(0.05));
-        for (g, vdiv) in [(Gain::X10, 0.1), (Gain::X5, 0.2), (Gain::X2, 0.5), (Gain::X1, 1.0)] {
+        for (g, vdiv) in [
+            (Gain::X10, 0.1),
+            (Gain::X5, 0.2),
+            (Gain::X2, 0.5),
+            (Gain::X1, 1.0),
+        ] {
             assert_eq!(Gain::for_volts_per_div(vdiv), g);
             assert!(g.is_native_volts_per_div(vdiv), "{g:?} {vdiv}");
         }
