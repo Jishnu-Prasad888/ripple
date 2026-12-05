@@ -107,3 +107,32 @@ describe("App settings round-trip", () => {
     expect(app.settings.display.persistence).toBe(10);
   });
 });
+
+describe("App undo/redo", () => {
+  it("undoes and redoes settings changes, coalescing bursts", () => {
+    const { b } = fakeBackend();
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const app = new App(b);
+    const v0 = app.settings.channels[0].voltsPerDiv;
+    app.update((s) => (s.channels[0].voltsPerDiv = 0.5));
+    now += 100; // same burst (a wheel spin)
+    app.update((s) => (s.channels[0].voltsPerDiv = 0.2));
+    now += 2000;
+    app.update((s) => (s.trigger.level = 1));
+    app.setColumns(777); // layout, not history
+    expect(app.undo()).toBe(true);
+    expect(app.settings.trigger.level).not.toBe(1);
+    expect(app.settings.channels[0].voltsPerDiv).toBe(0.2);
+    expect(app.settings.display.columns).toBe(777);
+    expect(app.undo()).toBe(true);
+    expect(app.settings.channels[0].voltsPerDiv).toBe(v0);
+    expect(app.undo()).toBe(false);
+    expect(app.redo()).toBe(true);
+    expect(app.settings.channels[0].voltsPerDiv).toBe(0.2);
+    now += 2000;
+    app.update((s) => (s.trigger.position = 0.2)); // a new change drops the redo branch
+    expect(app.canRedo).toBe(false);
+    clock.mockRestore();
+  });
+});

@@ -239,6 +239,43 @@ Build in this order. **Do not start a milestone until the previous one meets its
 - [ ] Eye diagram, histogram, mask testing, THD/SNR/SINAD
 - [ ] Command palette
 
+### M12 — Workflow
+
+- [ ] View switches in the toolbar (FFT, XY, Zoom, Math, Cursors); Math and References get their own panel page
+- [ ] Measurement gating: whole screen, between the time cursors, or inside the zoom window
+- [ ] Undo/redo for settings; a "Changed settings" list with per-item reset
+
+### M13 — Analysis
+
+- [ ] Custom math formulas over CH1/CH2 (e.g. `(CH1-CH2)*10`)
+- [ ] Step-response readout (overshoot, settling time, ringing)
+- [ ] Jitter: period jitter and a timing histogram
+- [ ] Trend plot of any measurement over time
+- [ ] Spectrogram / waterfall under the FFT
+
+### M14 — Search and navigate
+
+- [ ] Search for edges, runts, glitches and decoded bytes; an event table that jumps the view to each hit
+
+### M15 — More decoders
+
+- [ ] Native 1-Wire, WS2812, NEC IR, PWM/servo and CAN decoders
+- [ ] sigrok protocol decoders through libsigrokdecode, loaded at run time when installed
+
+### M16 — Reports and interchange
+
+- [ ] One-click report (HTML, printable to PDF) with screenshot, settings, measurements and notes
+- [ ] Export to sigrok `.sr` and VCD
+
+### M17 — Remote control and automation
+
+- [ ] SCPI-style commands over a local TCP socket, with a small Python module
+- [ ] Actions on events: save, beep or run a command on trigger or mask failure
+
+### M18 — Component tester
+
+- [ ] I–V curve tracer driven by the calibration output, shown in XY
+
 M7–M11 each need written acceptance criteria in `docs/DECISIONS.md` before work starts, in the same style as M0–M6.
 
 ## 8. Performance targets

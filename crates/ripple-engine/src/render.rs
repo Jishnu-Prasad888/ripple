@@ -5,7 +5,8 @@
 use crate::capture::Record;
 use crate::decoding::{self, DecoderSpec, Lane};
 use crate::settings::{
-    AcqMode, ChannelSettings, CouplingSel, DIVS_X, FftScale, MeasureKind, Settings, WindowSel,
+    AcqMode, ChannelSettings, CouplingSel, DIVS_X, FftScale, GateMode, MeasureKind, Settings,
+    WindowSel,
 };
 use crate::status::{MeasureStats, MeasurementValue};
 use ripple_core::calibration::{Calibration, VoltLut};
@@ -896,7 +897,7 @@ impl Renderer {
         }
         self.measurements.clear();
         let vf = rec.valid_from;
-        let r = view.range(rec.len());
+        let r = Self::gate_range(settings, view, rec.len());
         let r = r.start.max(vf)..r.end.max(vf);
         let mut analysis: [Option<Analysis>; 3] = [None, None, None];
         for (i, s) in sel.iter().enumerate() {
@@ -959,6 +960,34 @@ impl Renderer {
                 stats: st,
             });
         }
+    }
+
+    /// Sample range measurements use: the screen, the span between the
+    /// time cursors, or the zoom window (`Settings.measure_gate`).
+    pub fn gate_range(settings: &Settings, view: &View, n: usize) -> std::ops::Range<usize> {
+        let rate = 1.0 / view.dt;
+        let (a, b) = match settings.measure_gate.mode {
+            GateMode::Screen => return view.range(n),
+            GateMode::Cursors => {
+                let g = settings.measure_gate;
+                (
+                    view.trigger_index + g.t0.min(g.t1) * rate,
+                    view.trigger_index + g.t0.max(g.t1) * rate,
+                )
+            }
+            GateMode::Zoom => {
+                let z = settings.display.zoom;
+                if !z.enabled {
+                    return view.range(n);
+                }
+                let len = (view.len / z.factor.max(1.0)).max(2.0);
+                let start = view.trigger_index + z.center * rate - len / 2.0;
+                (start, start + len)
+            }
+        };
+        let a = a.floor().max(0.0) as usize;
+        let b = b.ceil().max(0.0) as usize;
+        a.min(n)..b.min(n)
     }
 
     /// Store channel `ch` of `rec` (display volts) as reference `slot`.
@@ -1072,6 +1101,54 @@ mod tests {
             .find(|m| m.kind == MeasureKind::Vpp && m.channel == 0)
             .unwrap();
         assert!((vpp.value.unwrap() - 4.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn gated_measurements() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3;
+        s.display.columns = 1000;
+        s.measure_gate.mode = GateMode::Cursors;
+        s.measure_gate.t0 = -1e-3;
+        s.measure_gate.t1 = 1.5e-3; // two and a half periods
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let mut r = Renderer::new();
+        let cal = Calibration::default();
+        r.render(&rec, &cal, &s, frame::flags::TRIGGERED, true);
+        let freq = |r: &Renderer| {
+            r.measurements
+                .iter()
+                .find(|m| m.kind == MeasureKind::Freq && m.channel == 0)
+                .and_then(|m| m.value)
+        };
+        let f = freq(&r).unwrap();
+        assert!((f - 1000.0).abs() < 5.0, "{f}");
+        // Less than one period: no frequency rather than a wrong one.
+        s.measure_gate.t1 = -0.6e-3;
+        r.render(&rec, &cal, &s, frame::flags::TRIGGERED, true);
+        assert_eq!(freq(&r), None);
+    }
+
+    #[test]
+    fn gate_ranges() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3; // 10 ms window
+        s.trigger.position = 0.5;
+        let view = View::new(&s, 1e6, 50_000.0, false);
+        let n = 100_000;
+        assert_eq!(Renderer::gate_range(&s, &view, n), view.range(n));
+        s.measure_gate.mode = GateMode::Cursors;
+        s.measure_gate.t0 = 1e-3;
+        s.measure_gate.t1 = -1e-3; // either order
+        assert_eq!(Renderer::gate_range(&s, &view, n), 49_000..51_000);
+        s.measure_gate.mode = GateMode::Zoom;
+        s.display.zoom.enabled = true;
+        s.display.zoom.center = 2e-3;
+        s.display.zoom.factor = 10.0; // 1 ms span
+        assert_eq!(Renderer::gate_range(&s, &view, n), 51_500..52_500);
+        // Zoom gate without a zoom window falls back to the screen.
+        s.display.zoom.enabled = false;
+        assert_eq!(Renderer::gate_range(&s, &view, n), view.range(n));
     }
 
     #[test]

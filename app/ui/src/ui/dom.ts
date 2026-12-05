@@ -78,6 +78,7 @@ export const ICONS = {
   bode: "M3 4v16h18|M6 8h6c3 0 4 3 5 5s2 4 4 4",
   vector: "M5 19L19 5|M4 15h5v5H4z|M15 4h5v5h-5z",
   zoom: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z|M20 20l-4-4|M8 11h6|M11 8v6",
+  sigma: "M17 5H7l6 7-6 7h10",
   rising: "M3 18h7V6h11",
   falling: "M3 6h7v12h11",
   vertical: "M12 3v18|M8.5 6.5L12 3l3.5 3.5|M8.5 17.5L12 21l3.5-3.5",

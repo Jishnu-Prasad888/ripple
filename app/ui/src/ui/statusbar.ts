@@ -51,6 +51,7 @@ export class StatusBar {
   private fileChip: HTMLElement;
   private badgeChip: HTMLButtonElement;
   private badgeCount: HTMLElement;
+  private views: { el: HTMLButtonElement; on: () => boolean }[] = [];
   private pop: HTMLElement | null = null;
   private current: Badge[] = [];
   private badgeKey = "";
@@ -77,6 +78,25 @@ export class StatusBar {
     this.pauseBtn = h("button", { class: "sb-btn", type: "button", title: "Pause (Space)", "aria-label": "Pause", onclick: run("pause") }, icon(ICONS.pause, 15));
     const single = h("button", { class: "sb-btn sb-text", type: "button", title: "Single acquisition", onclick: run("single") }, "Single");
     const auto = h("button", { class: "sb-btn sb-text", type: "button", title: "Auto-set (A)", onclick: run("autoset") }, "Auto-set");
+
+    // View switches: the main views one click away, lit while on.
+    const view = (id: string, label: string, on: () => boolean) => {
+      const a = act(id);
+      const keys = a?.keys?.join(" / ");
+      const el = h("button", { class: "sb-btn sb-view", type: "button", "aria-pressed": "false", title: keys ? `${a?.title ?? label} (${keys})` : label, onclick: run(id) }, label);
+      this.views.push({ el, on });
+      return el;
+    };
+    const s0 = () => app.settings;
+    const views = h(
+      "div",
+      { class: "sb-views", role: "group", "aria-label": "Views" },
+      view("fft", "FFT", () => s0().display.fft.enabled),
+      view("xy", "XY", () => s0().display.xy),
+      view("zoom", "Zoom", () => s0().display.zoom.enabled),
+      view("math", "Math", () => s0().math.enabled),
+      view("cursors", "Cursors", () => app.view.cursors.mode !== "off"),
+    );
 
     const fact = (label: string, cls: string) => {
       const v = h("span", { class: "sb-v" }, "—");
@@ -116,6 +136,7 @@ export class StatusBar {
       h("div", { class: "sb-brand", "aria-label": "Ripple" }, brandMark(), h("span", {}, "Ripple")),
       this.state,
       h("div", { class: "sb-transport" }, this.runBtn, single, this.pauseBtn, auto),
+      views,
       h("div", { class: "sb-facts" }, rateEl, recEl, trigEl, this.history),
       this.rec,
       this.badges,
@@ -135,7 +156,7 @@ export class StatusBar {
       ),
     );
     app.on((c) => {
-      if (c === "status" || c === "settings") this.update();
+      if (c === "status" || c === "settings" || c === "view") this.update();
     });
     new ResizeObserver(() => this.fit(true)).observe(this.el);
     this.update();
@@ -250,6 +271,11 @@ export class StatusBar {
     const live = !(st.state === "stopped" || st.state === "paused" || st.state === "disconnected");
     toggleClass(this.runBtn, "is-live", live);
     setAttr(this.runBtn, "aria-pressed", live ? "true" : "false");
+    for (const v of this.views) {
+      const on = v.on();
+      toggleClass(v.el, "is-on", on);
+      setAttr(v.el, "aria-pressed", on ? "true" : "false");
+    }
     toggleClass(this.pauseBtn, "is-on", st.state === "paused");
     setText(this.rate, st.sampleRate ? formatRate(st.sampleRate) : "—");
     setText(this.record, st.recordLength ? `${formatPoints(st.recordLength)}` : "—");
