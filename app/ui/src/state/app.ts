@@ -93,7 +93,11 @@ export class App {
     for (const fn of this.toastListeners) fn({ text, level });
   }
 
+  /** True while start() reads the engine's saved settings. */
+  private loading = false;
+
   async start(): Promise<void> {
+    this.loading = true;
     applyThemeCss(this.palette);
     try {
       const s = withDefaults(await this.backend.getSettings());
@@ -106,6 +110,7 @@ export class App {
     } catch (e) {
       this.toast(`Could not load settings: ${String(e)}`, "error");
     }
+    this.loading = false;
     await this.backend.subscribe(
       (buf) => this.onFrame(buf),
       (st) => this.onStatus(st),
@@ -153,6 +158,9 @@ export class App {
   }
 
   private async send(): Promise<void> {
+    // Nothing goes to the engine before its saved settings are loaded, or
+    // an early layout change would overwrite them with our defaults.
+    if (this.loading) return;
     if (this.inflight) {
       this.pending = true;
       return;

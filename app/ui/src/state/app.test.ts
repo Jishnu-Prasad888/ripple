@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Backend } from "../ipc/backend";
 import { cloneSettings } from "../ipc/defaults";
 import type { Settings } from "../ipc/types";
@@ -16,6 +16,40 @@ function fakeBackend() {
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe("App start-up", () => {
+  it("never overwrites the saved settings with defaults before they load", async () => {
+    // start() styles the page; any DOM call is a no-op here.
+    const noop: unknown = new Proxy(() => noop, { get: () => noop, apply: () => noop });
+    vi.stubGlobal("document", noop);
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    let release: (s: Settings) => void = () => {};
+    const applied: Settings[] = [];
+    const saved = cloneSettings(new App({} as Backend).settings);
+    saved.display.zoom.enabled = true;
+    saved.channels[0].voltsPerDiv = 0.05;
+    const b = {
+      kind: "mock",
+      getSettings: () => new Promise<Settings>((r) => (release = r)),
+      applySettings: async (s: Settings) => (applied.push(cloneSettings(s)), s),
+      subscribe: async () => {},
+    } as unknown as Backend;
+    const app = new App(b);
+    const started = app.start();
+    app.setColumns(1234); // the plot is measured before the settings arrive
+    await tick();
+    expect(applied).toHaveLength(0);
+    release(saved);
+    await started;
+    await tick();
+    expect(applied.length).toBeGreaterThan(0);
+    const last = applied[applied.length - 1]!;
+    expect(last.display.zoom.enabled).toBe(true);
+    expect(last.channels[0].voltsPerDiv).toBe(0.05);
+    expect(last.display.columns).toBe(1234);
+    vi.unstubAllGlobals();
+  });
+});
 
 describe("App settings round-trip", () => {
   it("applies optimistically and adopts the normalised result", async () => {
