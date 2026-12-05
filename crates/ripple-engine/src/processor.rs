@@ -4,13 +4,13 @@
 
 use crate::acquisition::{AcqCommand, AcqEvent};
 use crate::bode::{self, BodeParams, ToneOutput};
-use crate::capture::{MARGIN, Record, Recorder, TriggerSpec, Window};
+use crate::capture::{MARGIN, Record, Recorder, Window};
 use crate::logger::{Logger, LoggerSummary, StopReason};
 use crate::render::Renderer;
-use crate::settings::{EdgeSel, Settings, TriggerMode};
+use crate::settings::{Settings, TriggerMode};
 use crate::status::{
-    Badge, BadgeLevel, BodePoint, BodeStatus, History, LoggerStatus, RunState, Source, Status,
-    codes,
+    Badge, BadgeLevel, BodePoint, BodeStatus, EyeStatus, History, LoggerStatus, MaskStatus,
+    RunState, Source, Status, codes,
 };
 use crossbeam_channel::{Receiver, Sender};
 use ripple_core::calibration::{Calibration, VoltLut};
@@ -18,13 +18,15 @@ use ripple_core::device::DeviceInfo;
 use ripple_core::frame::flags;
 use ripple_core::hw::{ChannelCount, DeviceConfig, Gain, SampleRate};
 use ripple_core::stream::{Poll, StreamConsumer, StreamEvent};
-use ripple_core::trigger::Edge;
 use ripple_dsp::autoset::{self, AutosetInput, AutosetLimits, ChannelCapture};
 use ripple_dsp::measure;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+
+/// Samples used to place automatic decoder thresholds for the trigger.
+const RECENT_SAMPLES: u64 = 65_536;
 
 /// Receives frames and status. Implemented by the Tauri app and by tests.
 pub trait Sink: Send + 'static {
@@ -213,6 +215,10 @@ pub struct Processor {
     last_triggered: Option<Instant>,
     dirty: bool,
     clipping: [bool; 2],
+    /// Analysis results of the last frame (decoders, mask, eye, ETS).
+    frame_info: crate::render::FrameInfo,
+    /// The trigger's automatic thresholds were set without enough data.
+    trigger_needs_data: bool,
     frames: u32,
     fps_since: Instant,
     engine_fps: f32,
@@ -280,6 +286,8 @@ impl Processor {
             last_triggered: None,
             dirty: true,
             clipping: [false; 2],
+            frame_info: Default::default(),
+            trigger_needs_data: false,
             frames: 0,
             fps_since: now,
             engine_fps: 0.0,
@@ -600,48 +608,37 @@ impl Processor {
         }
     }
 
+    /// Samples wanted for automatic decoder thresholds (bounded by the ring).
+    fn recent_target(&self) -> u64 {
+        RECENT_SAMPLES.min(self.recorder.ring(0).capacity() as u64)
+    }
+
     fn update_trigger(&mut self) {
         let Some(cfg) = self.applied else { return };
-        let t = self.settings.trigger;
-        // INTEGRATE: trigger types. Every `t.kind` (pulse, runt, timeout,
-        // slope, decode) currently falls back to this edge trigger; build the
-        // matching ripple-core trigger from `t.pulse`/`t.runt`/… here and
-        // hand it to the recorder. `t.reject` (HF/LF filter on the trigger
-        // path) is likewise not applied yet.
-        // INTEGRATE: trigger on MATH (source 2) needs the math channel in the
-        // recorder's trigger scan; until then it triggers on math input `a`.
-        let source = if t.source == 2 {
-            self.settings.math.a
-        } else {
-            t.source
-        };
-        let src = (source as usize).min(cfg.channels.count() - 1);
-        let cs = &self.settings.channels[src];
-        let lut = VoltLut::new(
-            self.calibration.get(src, cfg.gain[src]),
-            cfg.gain[src],
-            cfg.rate.hz(),
-            f32::from(cs.probe.max(1)),
+        // Recent raw samples, for automatic decoder thresholds.
+        let recent = [0, 1].map(|ch| {
+            let r = self.recorder.ring(ch);
+            let n = (r.end() - r.start()).min(RECENT_SAMPLES);
+            let mut v = vec![0u8; n as usize];
+            if !r.copy_to(r.end() - n, &mut v) {
+                v.clear();
+            }
+            v
+        });
+        let t = &self.settings.trigger;
+        let lane = &self.settings.decoders[usize::from(t.decode.lane.min(1))];
+        self.trigger_needs_data = t.kind == crate::settings::TriggerType::Decode
+            && (0..2).any(|ch| {
+                lane.uses_channel(ch as u8)
+                    && lane.threshold[ch].is_none()
+                    && (recent[ch].len() as u64) < self.recent_target()
+            });
+        let spec = crate::triggering::spec(
+            &self.settings,
+            &cfg,
+            &self.calibration,
+            [&recent[0], &recent[1]],
         );
-        let mut edge = match t.edge {
-            EdgeSel::Rising => Edge::Rising,
-            EdgeSel::Falling => Edge::Falling,
-        };
-        let mut level_v = t.level as f32;
-        if cs.invert {
-            level_v = -level_v;
-            edge = match edge {
-                Edge::Rising => Edge::Falling,
-                Edge::Falling => Edge::Rising,
-            };
-        }
-        let lsb = lut.lsb().abs().max(1e-9);
-        let spec = TriggerSpec {
-            source: src,
-            edge,
-            level: lut.raw_for(level_v),
-            hysteresis: (t.hysteresis as f32 / lsb).max(0.0),
-        };
         let roll = self.settings.roll();
         self.recorder.set_trigger((!roll).then_some(spec));
     }
@@ -688,6 +685,14 @@ impl Processor {
         }
         if matches!(self.mode, Mode::Running | Mode::SingleArmed) {
             self.recorder.push(data);
+            // A decode trigger with an automatic threshold waits for enough
+            // signal to place it.
+            if self.trigger_needs_data
+                && self.recorder.ring(0).end() - self.recorder.ring(0).start()
+                    >= self.recent_target()
+            {
+                self.update_trigger();
+            }
         }
     }
 
@@ -903,6 +908,14 @@ impl Processor {
         );
         self.sink.frame(bytes);
         self.clipping = info.clipping;
+        self.frame_info = info;
+        if info.mask_failed
+            && self.settings.analysis.mask.stop_on_fail
+            && matches!(self.mode, Mode::Running | Mode::SingleArmed)
+        {
+            // Keep the failing record on screen.
+            self.set_mode(Mode::Paused);
+        }
         self.last_frame = now;
         self.dirty = false;
         self.frames += 1;
@@ -979,7 +992,43 @@ impl Processor {
         s.perf.lost_bytes = stats.lost_bytes.load(Ordering::Relaxed);
         s.perf.processing_ms = self.processing_ms;
         s.perf.engine_fps = self.engine_fps;
+        let fi = self.frame_info;
+        s.mask = fi
+            .mask
+            .map(|(tested, failed)| MaskStatus { tested, failed });
+        s.eye = fi
+            .eye_bit_rate
+            .filter(|_| self.settings.analysis.eye.enabled)
+            .map(|b| EyeStatus {
+                bit_rate: b,
+                ui: 1.0 / b,
+            });
         s.messages.clear();
+        if fi.decode_error {
+            s.messages.push(Badge {
+                level: BadgeLevel::Warn,
+                code: codes::DECODE_ERROR,
+                text: "Decoder errors in this record (framing, parity, NACK or incomplete word)"
+                    .into(),
+            });
+        }
+        if let Some((tested, failed)) = fi.mask.filter(|m| m.1 > 0) {
+            s.messages.push(Badge {
+                level: BadgeLevel::Warn,
+                code: codes::MASK_FAIL,
+                text: format!("Mask: {failed} of {tested} records failed"),
+            });
+        }
+        if let Some(c) = fi.ets_coverage {
+            s.messages.push(Badge {
+                level: BadgeLevel::Info,
+                code: codes::ETS,
+                text: match fi.ets_factor {
+                    Some(f) => format!("ETS ×{f}: {:.0} % of phases filled", c * 100.0),
+                    None => format!("ETS filling: {:.0} % of phases", c * 100.0),
+                },
+            });
+        }
         let ch_on = |i: usize| self.settings.channels[i].enabled && i < cfg.channels.count();
         for (i, name) in [(0usize, "CH1"), (1, "CH2")] {
             if self.clipping[i] && ch_on(i) {

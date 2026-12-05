@@ -4,12 +4,14 @@
 pub mod acquisition;
 pub mod bode;
 pub mod capture;
+pub mod decoding;
 pub mod engine;
 pub mod logger;
 pub mod processor;
 pub mod render;
 pub mod settings;
 pub mod status;
+pub mod triggering;
 
 pub use bode::{BodeParams, ToneOutput};
 pub use engine::{Engine, EngineError};

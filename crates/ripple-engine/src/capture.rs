@@ -6,8 +6,15 @@
 //! segment. Everything is preallocated when the configuration changes; the
 //! per-block path does not allocate.
 
+use crate::decoding::DecoderSpec;
+use crate::settings::DecodeMatch;
 use ripple_core::hw::DeviceConfig;
-use ripple_core::trigger::{Edge, EdgeTrigger};
+use ripple_core::trigger::{
+    Edge, EdgeTrigger, Polarity, PulseTrigger, Reject, RuntTrigger, SlopeCondition, SlopeTrigger,
+    TimeoutTrigger, Trigger, TriggerFilter, WidthCondition,
+};
+use ripple_dsp::decode::{Annotation, Decoder};
+use std::sync::Arc;
 
 /// Extra samples kept on each side of a record for interpolation.
 pub const MARGIN: usize = 16;
@@ -143,14 +150,122 @@ impl Window {
     }
 }
 
+/// What the trigger looks for. Levels are raw code units (of the source,
+/// or of the math table's code scale), times are samples.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TriggerSpec {
-    pub source: usize,
-    pub edge: Edge,
-    /// Raw code units.
-    pub level: f32,
-    pub hysteresis: f32,
+pub enum TriggerShape {
+    Edge {
+        edge: Edge,
+        level: f32,
+        hysteresis: f32,
+    },
+    Pulse {
+        polarity: Polarity,
+        cond: WidthCondition,
+        t1: f64,
+        t2: f64,
+        level: f32,
+        hysteresis: f32,
+    },
+    Runt {
+        polarity: Polarity,
+        low: f32,
+        high: f32,
+        hysteresis: f32,
+    },
+    Timeout {
+        state: Polarity,
+        level: f32,
+        hysteresis: f32,
+        time: f64,
+    },
+    Slope {
+        edge: Edge,
+        low: f32,
+        high: f32,
+        cond: SlopeCondition,
+        time: f64,
+    },
+    /// Fires at the start of each decoded item that matches.
+    Decode {
+        decoder: DecoderSpec,
+        matcher: DecodeMatch,
+        value: u32,
+    },
 }
+
+impl TriggerShape {
+    fn build(&self) -> Box<dyn Trigger> {
+        match *self {
+            TriggerShape::Edge {
+                edge,
+                level,
+                hysteresis,
+            } => Box::new(EdgeTrigger::new(edge, level, hysteresis)),
+            TriggerShape::Pulse {
+                polarity,
+                cond,
+                t1,
+                t2,
+                level,
+                hysteresis,
+            } => Box::new(PulseTrigger::new(polarity, cond, t1, t2, level, hysteresis)),
+            TriggerShape::Runt {
+                polarity,
+                low,
+                high,
+                hysteresis,
+            } => Box::new(RuntTrigger::new(polarity, low, high, hysteresis)),
+            TriggerShape::Timeout {
+                state,
+                level,
+                hysteresis,
+                time,
+            } => Box::new(TimeoutTrigger::new(state, level, hysteresis, time)),
+            TriggerShape::Slope {
+                edge,
+                low,
+                high,
+                cond,
+                time,
+            } => Box::new(SlopeTrigger::new(edge, low, high, cond, time)),
+            TriggerShape::Decode { .. } => Box::new(EdgeTrigger::new(Edge::Rising, 128.0, 0.0)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriggerSpec {
+    /// 0 = CH1, 1 = CH2, 2 = MATH (through `math_table`).
+    pub source: usize,
+    pub shape: TriggerShape,
+    pub reject: Reject,
+    pub sample_rate_hz: f64,
+    /// For source 2: `table[a << 8 | b]` is the math channel's code for raw
+    /// CH1 = a, CH2 = b (pointwise math operations).
+    pub math_table: Option<Arc<[u8]>>,
+}
+
+impl TriggerSpec {
+    /// A plain edge trigger on a channel (tests, simple callers).
+    pub fn edge(source: usize, edge: Edge, level: f32, hysteresis: f32) -> TriggerSpec {
+        TriggerSpec {
+            source,
+            shape: TriggerShape::Edge {
+                edge,
+                level,
+                hysteresis,
+            },
+            reject: Reject::None,
+            sample_rate_hz: 1.0,
+            math_table: None,
+        }
+    }
+}
+
+/// Most decoded items kept per scan step (a decode trigger only needs the
+/// matching ones; the rest are dropped immediately).
+const MAX_SCAN_ANNOTATIONS: usize = 4096;
 
 const MAX_PENDING: usize = 64;
 
@@ -159,7 +274,10 @@ pub struct Recorder {
     rings: [ChannelRing; 2],
     channels: usize,
     config: Option<DeviceConfig>,
-    trigger: EdgeTrigger,
+    trigger: Box<dyn Trigger>,
+    filter: Option<TriggerFilter>,
+    decoder: Option<Box<dyn Decoder>>,
+    annotations: Vec<Annotation>,
     spec: Option<TriggerSpec>,
     /// Pending trigger positions (absolute, fractional), oldest first.
     pending: [f64; MAX_PENDING],
@@ -169,6 +287,8 @@ pub struct Recorder {
     last_record_end: u64,
     carry: Option<u8>,
     scratch: Vec<u8>,
+    scratch_b: Vec<u8>,
+    filtered: Vec<u8>,
 }
 
 impl Default for Recorder {
@@ -183,7 +303,10 @@ impl Recorder {
             rings: [ChannelRing::with_capacity(1), ChannelRing::with_capacity(1)],
             channels: 1,
             config: None,
-            trigger: EdgeTrigger::new(Edge::Rising, 128.0, 0.0),
+            trigger: Box::new(EdgeTrigger::new(Edge::Rising, 128.0, 0.0)),
+            filter: None,
+            decoder: None,
+            annotations: Vec::new(),
             spec: None,
             pending: [0.0; MAX_PENDING],
             pending_len: 0,
@@ -191,6 +314,8 @@ impl Recorder {
             last_record_end: 0,
             carry: None,
             scratch: Vec::new(),
+            scratch_b: Vec::new(),
+            filtered: Vec::new(),
         }
     }
 
@@ -217,6 +342,9 @@ impl Recorder {
         }
         if self.scratch.len() < 64 * 1024 {
             self.scratch = vec![0; 64 * 1024];
+            self.scratch_b = vec![0; 64 * 1024];
+            self.filtered = vec![0; 64 * 1024];
+            self.annotations = Vec::with_capacity(MAX_SCAN_ANNOTATIONS);
         }
         self.reset_trigger();
         self.last_record_end = 0;
@@ -241,10 +369,24 @@ impl Recorder {
     }
 
     fn reset_trigger(&mut self) {
-        if let Some(s) = self.spec {
-            self.trigger = EdgeTrigger::new(s.edge, s.level, s.hysteresis);
+        if let Some(s) = &self.spec {
+            self.trigger = s.shape.build();
+            self.filter = match s.reject {
+                Reject::None => None,
+                r => Some(TriggerFilter::new(r, s.sample_rate_hz)),
+            };
+            self.decoder = match &s.shape {
+                TriggerShape::Decode { decoder, .. } => Some(decoder.build()),
+                _ => None,
+            };
         }
         self.trigger.reset();
+        if let Some(f) = &mut self.filter {
+            f.reset();
+        }
+        if let Some(d) = &mut self.decoder {
+            d.reset();
+        }
         self.pending_len = 0;
         self.scanned = self.rings[0].end();
     }
@@ -289,28 +431,89 @@ impl Recorder {
     }
 
     fn scan(&mut self) {
-        let Some(spec) = self.spec else {
+        let Some(spec) = &self.spec else {
             self.scanned = self.end();
             return;
         };
-        let src = spec.source.min(self.channels - 1);
+        let decode = match spec.shape {
+            TriggerShape::Decode { matcher, value, .. } => Some((matcher, value)),
+            _ => None,
+        };
+        let two = self.channels == 2;
+        let math = if spec.source >= 2 {
+            spec.math_table.clone()
+        } else {
+            None
+        };
+        // Decoders and math read both channels; edge-like triggers read one.
+        let src = if spec.source >= 2 {
+            0
+        } else {
+            spec.source.min(self.channels - 1)
+        };
         let ring_start = self.rings[src].start();
         if self.scanned < ring_start {
             self.trigger.reset();
+            if let Some(f) = &mut self.filter {
+                f.reset();
+            }
+            if let Some(d) = &mut self.decoder {
+                d.reset();
+            }
             self.scanned = ring_start;
         }
         let mut scratch = std::mem::take(&mut self.scratch);
+        let mut scratch_b = std::mem::take(&mut self.scratch_b);
+        let mut filtered = std::mem::take(&mut self.filtered);
+        let need_b = two && (decode.is_some() || math.is_some());
         while self.scanned < self.rings[src].end() {
             let n = ((self.rings[src].end() - self.scanned) as usize).min(scratch.len());
             let base = self.scanned;
             if !self.rings[src].copy_to(base, &mut scratch[..n]) {
                 break;
             }
+            if need_b && !self.rings[1].copy_to(base, &mut scratch_b[..n]) {
+                break;
+            }
+            if let Some((matcher, value)) = decode {
+                self.annotations.clear();
+                if let Some(d) = &mut self.decoder {
+                    let b: &[u8] = if two { &scratch_b[..n] } else { &[] };
+                    d.feed([&scratch[..n], b], base, &mut self.annotations);
+                }
+                for i in 0..self.annotations.len() {
+                    let a = self.annotations[i];
+                    if crate::decoding::matches(&a, matcher, value) {
+                        self.add_pending(a.start as f64);
+                    }
+                }
+                self.scanned = base + n as u64;
+                continue;
+            }
+            if let Some(t) = &math {
+                for i in 0..n {
+                    let b = if two { scratch_b[i] } else { scratch[i] };
+                    scratch[i] = t[(usize::from(scratch[i]) << 8) | usize::from(b)];
+                }
+            }
+            let data: &[u8] = match &mut self.filter {
+                Some(f) => {
+                    f.process(&scratch[..n], &mut filtered[..n]);
+                    &filtered[..n]
+                }
+                None => &scratch[..n],
+            };
             let mut off = 0usize;
             while off < n {
-                match self.trigger.scan(&scratch[off..n]) {
+                match self.trigger.scan(&data[off..n]) {
                     Some((i, pos)) => {
-                        self.add_pending(base as f64 + off as f64 + pos);
+                        let p = base as f64 + off as f64 + pos;
+                        if self.pending_len == MAX_PENDING {
+                            self.pending.copy_within(1.., 0);
+                            self.pending_len -= 1;
+                        }
+                        self.pending[self.pending_len] = p;
+                        self.pending_len += 1;
                         off += i + 1;
                     }
                     None => break,
@@ -319,6 +522,8 @@ impl Recorder {
             self.scanned = base + n as u64;
         }
         self.scratch = scratch;
+        self.scratch_b = scratch_b;
+        self.filtered = filtered;
     }
 
     fn add_pending(&mut self, pos: f64) {
@@ -489,12 +694,7 @@ mod tests {
     fn triggered_records_line_up() {
         let mut r = Recorder::new();
         r.begin_segment(cfg(ChannelCount::One), 100_000);
-        r.set_trigger(Some(TriggerSpec {
-            source: 0,
-            edge: Edge::Rising,
-            level: 130.0,
-            hysteresis: 10.0,
-        }));
+        r.set_trigger(Some(TriggerSpec::edge(0, Edge::Rising, 130.0, 10.0)));
         let w = Window::new(200e-6, 0.5, 0.0, 1e6); // 200 samples
         let mut record = Record::default();
         let mut seen = Vec::new();

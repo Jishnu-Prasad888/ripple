@@ -845,20 +845,23 @@ impl Settings {
     pub fn needs_ch2(&self) -> bool {
         let math_ch2 = self.math.enabled && (self.math.a == 1 || self.math.b == 1);
         let an = &self.analysis;
-        // INTEGRATE: two-channel measurement kinds (e.g. `power`) also need CH2.
         self.channels[1].enabled
             || math_ch2
             || self.display.xy
             || (self.trigger.source == 1 && !self.roll())
-            || (self.trigger.source == 2 && self.math.a == 1 && !self.roll())
+            || (self.trigger.source == 2
+                && self.math.enabled
+                && (self.math.a == 1 || self.math.b == 1)
+                && !self.roll())
             || self.decoders.iter().any(|d| d.enabled && d.uses_channel(1))
             || (an.histogram.enabled && an.histogram.source == 1)
             || (an.eye.enabled && an.eye.source == 1)
             || (an.mask.enabled && an.mask.source == 1)
             || !self.channels[0].enabled
-            || self.measurements.iter().any(|m| {
-                m.channel == 1 || matches!(m.kind, MeasureKind::Phase | MeasureKind::Delay)
-            })
+            || self
+                .measurements
+                .iter()
+                .any(|m| m.channel == 1 || m.kind.is_pair())
     }
 
     /// The hardware gain for a channel: the most sensitive gain whose range
