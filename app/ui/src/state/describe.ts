@@ -32,7 +32,7 @@ export function triggerTypeName(t: Settings["trigger"]["type"]): string {
 }
 
 /**
- * The trigger in a few words, e.g. "CH1 ↑ 0.000 V", "CH1 pulse < 2.00 µs",
+ * The trigger in a few words, e.g. "CH1 rising 0.000 V", "CH1 pulse < 2.00 µs",
  * "Lane 1 = 0x41". Mode and reject are separate (`triggerModeText`).
  */
 export function triggerSummary(s: Settings): string {
@@ -53,7 +53,7 @@ export function triggerSummary(s: Settings): string {
     case "timeout":
       return `${src} ${t.timeout.polarity} > ${formatSI(t.timeout.time, "s", { sig: 3 })}`;
     case "slope":
-      return `${src} slope ${t.slope.edge === "rising" ? "↑" : "↓"} ${t.slope.condition === "lt" ? "<" : ">"} ${formatSI(t.slope.time, "s", { sig: 3 })}`;
+      return `${src} slope ${t.slope.edge} ${t.slope.condition === "lt" ? "<" : ">"} ${formatSI(t.slope.time, "s", { sig: 3 })}`;
     case "decode": {
       const d = t.decode;
       const lane = `Lane ${d.lane + 1}`;
@@ -63,7 +63,7 @@ export function triggerSummary(s: Settings): string {
       return `${lane} = ${formatValue(d.value, dec?.format ?? "hex", decoderBits(dec))}`;
     }
     default:
-      return `${src} ${t.edge === "rising" ? "↑" : "↓"} ${formatSI(t.level, "V", { sig: 3 })}`;
+      return `${src} ${t.edge} ${formatSI(t.level, "V", { sig: 3 })}`;
   }
 }
 

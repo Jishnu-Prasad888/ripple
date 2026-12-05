@@ -285,7 +285,7 @@ export class ControlPanel {
       this.add(segmented("Polarity", [{ value: "positive", label: "+ Positive" }, { value: "negative", label: "− Negative" }], get, set));
 
     // Fields per type; only the current type's rows are shown.
-    const edge = this.add(segmented("Edge", [{ value: "rising", label: "↑ Rising" }, { value: "falling", label: "↓ Falling" }], () => t().edge, (v) => app.update((s) => (s.trigger.edge = v))));
+    const edge = this.add(segmented("Edge", [{ value: "rising", label: "Rising", icon: ICONS.rising }, { value: "falling", label: "Falling", icon: ICONS.falling }], () => t().edge, (v) => app.update((s) => (s.trigger.edge = v))));
     const level = this.add(stepper(app, "level", "Level"));
     const hyst = this.add(stepper(app, "hysteresis", "Hysteresis"));
     const t2 = this.add(stepper(app, "pulse-t2", "Width t2"));
@@ -317,7 +317,7 @@ export class ControlPanel {
       this.add(stepper(app, "timeout", "For longer than")),
     ]);
     const slope = group("sub-list", [
-      this.add(segmented("Edge", [{ value: "rising", label: "↑ Rising" }, { value: "falling", label: "↓ Falling" }], () => t().slope.edge, (v) => app.update((s) => (s.trigger.slope.edge = v)))),
+      this.add(segmented("Edge", [{ value: "rising", label: "Rising", icon: ICONS.rising }, { value: "falling", label: "Falling", icon: ICONS.falling }], () => t().slope.edge, (v) => app.update((s) => (s.trigger.slope.edge = v)))),
       this.add(stepper(app, "slope-low", "Low threshold")),
       this.add(stepper(app, "slope-high", "High threshold")),
       this.add(segmented("Transition", [{ value: "lt", label: "Faster than" }, { value: "gt", label: "Slower than" }], () => t().slope.condition, (v) => app.update((s) => (s.trigger.slope.condition = v)))),
