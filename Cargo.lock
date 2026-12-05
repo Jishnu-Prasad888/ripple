@@ -3248,6 +3248,7 @@ dependencies = [
  "realfft",
  "ripple-core",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
