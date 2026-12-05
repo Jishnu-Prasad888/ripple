@@ -239,9 +239,12 @@ impl Default for MathSettings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let ch2 = ChannelSettings::default();
+        // Both channels start on a native range (1 V/div on x1), CH1 above
+        // and CH2 below the centre line.
+        let ch1 = ChannelSettings { offset: 2.0, ..ChannelSettings::default() };
+        let ch2 = ChannelSettings { offset: -2.0, ..ChannelSettings::default() };
         Settings {
-            channels: [ChannelSettings::default(), ch2],
+            channels: [ch1, ch2],
             timebase: Timebase::default(),
             trigger: TriggerSettings::default(),
             acquisition: Acquisition::default(),
@@ -426,8 +429,15 @@ mod tests {
     }
 
     #[test]
+    fn defaults_are_native_ranges() {
+        let s = Settings::default();
+        assert!(!s.digital_zoom(0) && !s.digital_zoom(1));
+    }
+
+    #[test]
     fn gain_and_zoom() {
         let mut s = Settings::default();
+        s.channels[0].offset = 0.0;
         s.channels[0].volts_per_div = 1.0; // ±4 V → x1 (±5.12)
         assert_eq!(s.gain_for(0), Gain::X1);
         s.channels[0].volts_per_div = 0.1; // ±0.4 V → x10
