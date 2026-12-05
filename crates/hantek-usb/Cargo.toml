@@ -11,3 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ihex = "=3.0.0"
+nusb = "=0.2.9"
+ripple-core = { path = "../ripple-core" }
+thiserror = "=2.0.21"
+tracing = "=0.1.44"

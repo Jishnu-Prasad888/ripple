@@ -1,0 +1,21 @@
+# Ripple: user access to the Hantek 6022BE oscilloscope without root.
+#
+# The scope appears under two USB IDs:
+#   04b4:6022  as plugged in, before Ripple uploads its firmware
+#   04b5:6022  after the firmware is running (it re-enumerates)
+# Both need access: the first for the firmware upload, the second for capture.
+#
+# TAG+="uaccess" gives the logged-in desktop user access through systemd-logind.
+# GROUP="plugdev" with MODE="0660" covers systems without logind (or remote
+# sessions) for members of the plugdev group.
+#
+# Install: see docs/HARDWARE.md.
+
+ACTION!="add|change", GOTO="ripple_hantek6022_end"
+SUBSYSTEM!="usb", GOTO="ripple_hantek6022_end"
+ENV{DEVTYPE}!="usb_device", GOTO="ripple_hantek6022_end"
+
+ATTR{idVendor}=="04b4", ATTR{idProduct}=="6022", TAG+="uaccess", GROUP="plugdev", MODE="0660"
+ATTR{idVendor}=="04b5", ATTR{idProduct}=="6022", TAG+="uaccess", GROUP="plugdev", MODE="0660"
+
+LABEL="ripple_hantek6022_end"
