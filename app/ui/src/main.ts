@@ -90,6 +90,7 @@ async function main(): Promise<void> {
   const status = new StatusBar(app, act);
   panel = new ControlPanel(app, act);
   const strip = new MeasureStrip(app);
+  scope.onReveal = (id) => panel?.reveal(id);
   root.append(h("div", { class: "shell" }, status.el, h("main", { class: "stage" }, scope.el, strip.el), panel.el));
   installKeyboard(actions, hooks);
 

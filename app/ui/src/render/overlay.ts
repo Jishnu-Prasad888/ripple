@@ -51,6 +51,8 @@ export type HitKind =
   | "cursor-v0"
   | "cursor-v1"
   | "readout"
+  /** A readout tile's source tag: opens its control-panel section (`field`). */
+  | "tile"
   | "zoom-region"
   | "zoom-l"
   | "zoom-r";
@@ -471,7 +473,11 @@ export class Overlay {
 
   // ---- readouts ----
 
-  /** A readout chip: coloured key, label, value and optional tags. Returns its width. */
+  /**
+   * A readout tile: a solid colour tag naming the source, the value, then
+   * optional outlined tags. Returns its width. `section` makes the tag a link
+   * to that control-panel section.
+   */
   private chip(
     x: number,
     y: number,
@@ -483,59 +489,69 @@ export class Overlay {
     selected: boolean,
     field: string,
     ch: number,
+    section = "",
   ): number {
     const ctx = this.ctx;
     const d = this.dpr;
+    const p = this.p;
     const padX = 8 * d;
-    const gap = 6 * d;
-    const h = 22 * d;
-    ctx.font = this.font(11.5, false, 600);
+    const gap = 7 * d;
+    const h = 24 * d;
+    const r = 4 * d;
+    ctx.font = this.font(11.5, false, 650);
     const lw = ctx.measureText(label).width;
     ctx.font = this.font(12, true, 500);
     const vw = ctx.measureText(value).width;
     ctx.font = this.font(10.5, false, 600);
-    const tw = tags.map(([t]) => ctx.measureText(t).width + 8 * d);
-    const keyW = color ? 3 * d : 0;
-    const w = keyW + padX + lw + gap + vw + tw.reduce((a, b) => a + b + 4 * d, 0) + padX;
+    const tw = tags.map(([t]) => ctx.measureText(t).width + 9 * d);
+    const tagW = color ? lw + 12 * d : lw + padX;
+    const w = tagW + gap + vw + tw.reduce((a, b) => a + b + 5 * d, 0) + padX;
     const x0 = align === "left" ? x : x - w;
     const y0 = y - h / 2;
-    ctx.fillStyle = selected ? this.p.raised : rgbCss(this.p.screen, 0);
+    // Tile body.
+    ctx.fillStyle = selected ? p.raised : rgbCss(p.screen, 0.86);
     ctx.beginPath();
-    ctx.roundRect(x0, y0, w, h, 4 * d);
+    ctx.roundRect(x0, y0, w, h, r);
     ctx.fill();
-    if (selected) {
-      ctx.strokeStyle = this.p.lineStrong;
-      ctx.lineWidth = d;
-      ctx.stroke();
-    }
+    ctx.strokeStyle = selected && color ? color : selected ? p.lineStrong : p.line;
+    ctx.lineWidth = d;
+    ctx.beginPath();
+    ctx.roundRect(x0 + 0.5 * d, y0 + 0.5 * d, w - d, h - d, r);
+    ctx.stroke();
+    // Source tag.
+    ctx.textAlign = "left";
+    ctx.font = this.font(11.5, false, 650);
     if (color) {
       ctx.fillStyle = color;
-      ctx.fillRect(x0 + 1 * d, y0 + 4 * d, keyW, h - 8 * d);
+      ctx.beginPath();
+      ctx.roundRect(x0 + 2 * d, y0 + 2 * d, tagW - 2 * d, h - 4 * d, 3 * d);
+      ctx.fill();
+      ctx.fillStyle = p.name === "light" ? "#ffffff" : "#0b0c0e";
+      ctx.fillText(label, x0 + 2 * d + 5 * d, y + 0.5 * d);
+    } else {
+      ctx.fillStyle = p.textDim;
+      ctx.fillText(label, x0 + padX, y + 0.5 * d);
     }
-    let cx = x0 + keyW + padX;
-    ctx.textAlign = "left";
-    ctx.fillStyle = color ?? this.p.textDim;
-    ctx.font = this.font(11.5, false, 600);
-    ctx.fillText(label, cx, y + 0.5 * d);
-    cx += lw + gap;
-    ctx.fillStyle = this.p.text;
+    if (section) this.hit("tile", x0, y0, tagW + 2 * d, h, ch, section);
+    let cx = x0 + tagW + gap;
+    ctx.fillStyle = p.text;
     ctx.font = this.font(12, true, 500);
     ctx.fillText(value, cx, y + 0.5 * d);
     const valueX = cx;
     cx += vw;
     ctx.font = this.font(10.5, false, 600);
     tags.forEach(([t, c], i) => {
-      cx += 4 * d;
+      cx += 5 * d;
       const ww = tw[i] as number;
       ctx.strokeStyle = c;
       ctx.lineWidth = d;
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.75;
       ctx.beginPath();
-      ctx.roundRect(cx + 0.5, y - 7.5 * d, ww - 1, 15 * d, 3 * d);
+      ctx.roundRect(cx + 0.5 * d, y - 7.5 * d, ww - d, 15 * d, 3 * d);
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.fillStyle = c;
-      ctx.fillText(t, cx + 4 * d, y + 0.5 * d);
+      ctx.fillText(t, cx + 4.5 * d, y + 0.5 * d);
       cx += ww;
     });
     if (field) this.hit("readout", valueX - 2 * d, y0, vw + 4 * d, h, ch, field);
@@ -558,15 +574,15 @@ export class Overlay {
       if (c.invert) tags.push(["inv", p.textDim]);
       if (st.digitalZoom[ch]) tags.push([`zoom ${zoomWording(ch, st.hardwareGain[ch], c.voltsPerDiv, c.probe).factor}`, p.warn]);
       if (st.clipping[ch]) tags.push(["clip", p.error]);
-      x += this.chip(x, y, p.channels[ch], `CH${ch + 1}`, `${formatScale(c.voltsPerDiv, "V")}/div`, tags, "left", view.selected === ch, `vpd:${ch}`, ch) + gap;
+      x += this.chip(x, y, p.channels[ch], `CH${ch + 1}`, `${formatScale(c.voltsPerDiv, "V")}/div`, tags, "left", view.selected === ch, `vpd:${ch}`, ch, "channels") + gap;
     }
     if (s.math.enabled) {
-      x += this.chip(x, y, p.channels[2], "M", `${formatScale(s.math.voltsPerDiv, "V")}/div`, [[mathLabel(s), p.textDim]], "left", view.selected === 2, "vpd:2", 2) + gap;
+      x += this.chip(x, y, p.channels[2], "M", `${formatScale(s.math.voltsPerDiv, "V")}/div`, [[mathLabel(s), p.textDim]], "left", view.selected === 2, "vpd:2", 2, "math") + gap;
     }
     for (let slot = 0; slot < REF_SLOTS; slot++) {
       const ref = view.refs[slot];
       if (!ref) continue;
-      x += this.chip(x, y, p.channels[3], `R${slot + 1}`, `${formatScale(ref.voltsPerDiv, "V")}/div`, [], "left", false, "", 3 + slot) + gap;
+      x += this.chip(x, y, p.channels[3], `R${slot + 1}`, `${formatScale(ref.voltsPerDiv, "V")}/div`, [], "left", false, "", 3 + slot, "refs") + gap;
     }
 
     // Right side: trigger, delay, timebase.
@@ -576,16 +592,16 @@ export class Overlay {
     const mode = triggerModeText(s);
     const trigColor = t.type === "decode" ? p.textDim : p.channels[t.source];
     if ((t.type ?? "edge") === "edge") {
-      rx -= this.chip(rx, y, trigColor, `Trig ${sourceName(t.source)} ${edge}`, formatSI(t.level, "V", { sig: 3 }), [[mode, p.textDim]], "right", false, "level", t.source) + gap;
+      rx -= this.chip(rx, y, trigColor, `Trig ${sourceName(t.source)} ${edge}`, formatSI(t.level, "V", { sig: 3 }), [[mode, p.textDim]], "right", false, "level", t.source, "trigger") + gap;
     } else {
-      rx -= this.chip(rx, y, trigColor, "Trig", triggerSummary(s), [[mode, p.textDim]], "right", false, triggerUsesLevel(s) ? "level" : "", t.source) + gap;
+      rx -= this.chip(rx, y, trigColor, "Trig", triggerSummary(s), [[mode, p.textDim]], "right", false, triggerUsesLevel(s) ? "level" : "", t.source, "trigger") + gap;
     }
-    if (s.timebase.delay !== 0) rx -= this.chip(rx, y, null, "Delay", formatSI(s.timebase.delay, "s", { sig: 4 }), [], "right", false, "delay", 0) + gap;
+    if (s.timebase.delay !== 0) rx -= this.chip(rx, y, null, "Delay", formatSI(s.timebase.delay, "s", { sig: 4 }), [], "right", false, "delay", 0, "timebase") + gap;
     const roll = o.frame ? (o.frame.flags & FrameFlag.ROLL) !== 0 : false;
     const timeTags: [string, string][] = [];
     if (roll) timeTags.push(["roll", p.info]);
     if (s.acquisition.mode === "ets") timeTags.push([`ETS ×${s.acquisition.etsFactor}`, p.info]);
-    this.chip(rx, y, null, "Time", `${formatScale(s.timebase.secPerDiv, "s")}/div`, timeTags, "right", false, "tdiv", 0);
+    this.chip(rx, y, null, "Time", `${formatScale(s.timebase.secPerDiv, "s")}/div`, timeTags, "right", false, "tdiv", 0, "timebase");
   }
 
   // ---- XY / FFT ----
