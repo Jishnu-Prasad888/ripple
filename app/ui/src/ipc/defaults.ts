@@ -154,6 +154,10 @@ export const MEASURE_INFO: Record<MeasureKind, { label: string; unit: MeasureUni
   snr: { label: "SNR", unit: "dB", title: "Signal-to-noise ratio" },
   sinad: { label: "SINAD", unit: "dB", title: "Signal to noise and distortion" },
   enob: { label: "ENOB", unit: "bits", title: "Effective number of bits" },
+  settle: { label: "Settle", unit: "s", title: "Settling time (2 %)" },
+  ringfreq: { label: "Ring", unit: "Hz", title: "Ringing frequency" },
+  jitter: { label: "Jitter", unit: "s", title: "Period jitter (RMS)" },
+  jitterpp: { label: "Jit pp", unit: "s", title: "Period jitter (peak to peak)" },
 };
 
 /** Hardware gains of the 6022BE, most sensitive first. */

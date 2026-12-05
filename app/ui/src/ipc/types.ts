@@ -51,7 +51,12 @@ export type MeasureKind =
   | "thd"
   | "snr"
   | "sinad"
-  | "enob";
+  | "enob"
+  // v3
+  | "settle"
+  | "ringfreq"
+  | "jitter"
+  | "jitterpp";
 
 export const MEASURE_KINDS: readonly MeasureKind[] = [
   "vpp",
@@ -78,6 +83,10 @@ export const MEASURE_KINDS: readonly MeasureKind[] = [
   "snr",
   "sinad",
   "enob",
+  "settle",
+  "ringfreq",
+  "jitter",
+  "jitterpp",
 ];
 
 export type MeasureUnit = "V" | "s" | "Hz" | "%" | "°" | "W" | "dB" | "bits";

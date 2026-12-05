@@ -977,14 +977,11 @@ impl Renderer {
                     } else {
                         &self.volts[ch][r.clone()]
                     };
-                    let spectral = sel
+                    let kinds = sel
                         .iter()
-                        .any(|x| usize::from(x.channel) == ch && x.kind.is_spectral());
-                    analysis[ch] = Some(if spectral {
-                        Analysis::with_harmonics(data, view.dt)
-                    } else {
-                        Analysis::new(data, view.dt)
-                    });
+                        .filter(|x| usize::from(x.channel) == ch)
+                        .map(|x| x.kind);
+                    analysis[ch] = Some(Analysis::for_kinds(data, view.dt, kinds));
                 }
                 analysis[ch].as_ref().and_then(|a| a.get(s.kind))
             };

@@ -58,10 +58,18 @@ pub enum MeasureKind {
     Snr,
     Sinad,
     Enob,
+    /// 2 % settling time after each edge, from its 50 % crossing (v3).
+    Settle,
+    /// Frequency of the ringing after each edge (v3).
+    Ringfreq,
+    /// Period jitter, RMS (standard deviation of single periods) (v3).
+    Jitter,
+    /// Period jitter, peak to peak (longest − shortest period) (v3).
+    Jitterpp,
 }
 
 impl MeasureKind {
-    pub const ALL: [MeasureKind; 24] = [
+    pub const ALL: [MeasureKind; 28] = [
         MeasureKind::Vpp,
         MeasureKind::Vmax,
         MeasureKind::Vmin,
@@ -86,6 +94,10 @@ impl MeasureKind {
         MeasureKind::Snr,
         MeasureKind::Sinad,
         MeasureKind::Enob,
+        MeasureKind::Settle,
+        MeasureKind::Ringfreq,
+        MeasureKind::Jitter,
+        MeasureKind::Jitterpp,
     ];
 
     /// Unit string as used in `MeasurementValue.unit`.
@@ -93,8 +105,8 @@ impl MeasureKind {
         use MeasureKind::*;
         match self {
             Vpp | Vmax | Vmin | Vmean | Vrms | Vamp | Vtop | Vbase => "V",
-            Freq => "Hz",
-            Period | Rise | Fall | Pwidth | Nwidth | Delay => "s",
+            Freq | Ringfreq => "Hz",
+            Period | Rise | Fall | Pwidth | Nwidth | Delay | Settle | Jitter | Jitterpp => "s",
             Duty | Overshoot | Preshoot | Thd => "%",
             Phase => "°",
             Power => "W",
@@ -113,6 +125,16 @@ impl MeasureKind {
 
     /// True for the measurements that need the spectrum
     /// ([`Analysis::with_harmonics`]).
+    /// Measured from the step response of each edge ([`step_response`]).
+    pub fn is_step(self) -> bool {
+        matches!(self, MeasureKind::Settle | MeasureKind::Ringfreq)
+    }
+
+    /// Measured from single periods ([`period_jitter`]).
+    pub fn is_jitter(self) -> bool {
+        matches!(self, MeasureKind::Jitter | MeasureKind::Jitterpp)
+    }
+
     pub fn is_spectral(self) -> bool {
         matches!(
             self,
@@ -594,13 +616,149 @@ pub fn timing(x: &[f32], dt: f64, lv: &Levels) -> Timing {
     }
 }
 
+/// Settling band around the final level, as a fraction of the amplitude.
+pub const SETTLE_BAND: f64 = 0.02;
+
+/// Step response averaged over every edge that settles before the next.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StepResponse {
+    /// Seconds from the 50 % crossing until the signal stays within
+    /// ±[`SETTLE_BAND`] of the final level (top after a rising edge, base
+    /// after a falling one).
+    pub settle: Option<f64>,
+    /// Hz: from the crossings of the final level while settling. `None`
+    /// when the edges do not ring (fewer than two crossings).
+    pub ring_freq: Option<f64>,
+}
+
+/// Step response of every edge of `x`. An edge counts only if the signal
+/// then stays settled for at least a tenth of the time to the next edge,
+/// so a record that never settles reports nothing rather than a guess.
+pub fn step_response(x: &[f32], dt: f64, lv: &Levels) -> StepResponse {
+    if !has_amplitude(lv) {
+        return StepResponse::default();
+    }
+    let amp = lv.amplitude();
+    let mid = lv.mid();
+    let h = HYSTERESIS * amp;
+    let tol = SETTLE_BAND * amp;
+    let (mut settle, mut ring) = (Acc::default(), Acc::default());
+    let mut edge = |t: &Transition, end: usize| {
+        let start = (t.t_ref.ceil().max(0.0) as usize).min(x.len());
+        let stop = end.min(x.len());
+        if stop < start + 8 {
+            return;
+        }
+        let target = if t.rising { lv.top } else { lv.base };
+        let seg = &x[start..stop];
+        let last_out = seg
+            .iter()
+            .rposition(|&v| v.is_finite() && (f64::from(v) - target).abs() > tol);
+        let settled = last_out.map_or(0, |i| i + 1);
+        if seg.len() - settled < (seg.len() / 10).max(2) {
+            return;
+        }
+        settle.add((start as f64 + settled as f64 - t.t_ref) * dt);
+        // Ringing: crossings of the final level (half the settling band as
+        // hysteresis) between the edge and the settling point.
+        let hb = 0.5 * tol;
+        let mut band = Band::new(target - hb, target + hb, target, target);
+        let (mut first, mut last, mut n) = (0.0f64, 0.0f64, 0u32);
+        band.run(&seg[..settled.min(seg.len())], |c| {
+            if n == 0 {
+                first = c.t_ref;
+            }
+            last = c.t_ref;
+            n += 1;
+        });
+        if n >= 2 && last > first {
+            let half = (last - first) / f64::from(n - 1) * dt;
+            ring.add(1.0 / (2.0 * half));
+        }
+    };
+    let mut band = Band::new(mid - h, mid + h, mid, mid);
+    let mut prev: Option<Transition> = None;
+    band.run(x, |t| {
+        if let Some(p) = prev {
+            edge(&p, t.t_ref.floor().max(0.0) as usize);
+        }
+        prev = Some(t);
+    });
+    if let Some(p) = prev {
+        edge(&p, x.len());
+    }
+    StepResponse {
+        settle: settle.mean(),
+        ring_freq: ring.mean(),
+    }
+}
+
+/// Single-period statistics of the rising mid-level crossings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PeriodJitter {
+    pub periods: u32,
+    pub mean: f64,
+    /// Standard deviation of the single periods, seconds.
+    pub rms: f64,
+    /// Longest minus shortest period, seconds.
+    pub pp: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// Call `f` with every single period of `x` (seconds, between consecutive
+/// rising mid-level crossings, interpolated between samples).
+pub fn each_period(x: &[f32], dt: f64, lv: &Levels, mut f: impl FnMut(f64)) {
+    if !has_amplitude(lv) {
+        return;
+    }
+    let mid = lv.mid();
+    let h = HYSTERESIS * lv.amplitude();
+    let mut band = Band::new(mid - h, mid + h, mid, mid);
+    let mut prev: Option<f64> = None;
+    band.run(x, |t| {
+        if t.rising {
+            if let Some(p) = prev {
+                f((t.t_ref - p) * dt);
+            }
+            prev = Some(t.t_ref);
+        }
+    });
+}
+
+/// Period jitter of `x`; `None` with fewer than two complete periods.
+pub fn period_jitter(x: &[f32], dt: f64, lv: &Levels) -> Option<PeriodJitter> {
+    let (mut n, mut mean, mut m2) = (0u32, 0.0f64, 0.0f64);
+    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    each_period(x, dt, lv, |p| {
+        n += 1;
+        let d = p - mean;
+        mean += d / f64::from(n);
+        m2 += d * (p - mean);
+        min = min.min(p);
+        max = max.max(p);
+    });
+    (n >= 2).then(|| PeriodJitter {
+        periods: n,
+        mean,
+        rms: (m2 / f64::from(n)).sqrt(),
+        pp: max - min,
+        min,
+        max,
+    })
+}
+
 /// Everything measurable on one record, computed once.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Analysis {
     pub levels: Option<Levels>,
     pub timing: Timing,
-    /// Only filled by [`Analysis::with_harmonics`].
+    /// Only filled by [`Analysis::with_harmonics`] or [`Analysis::for_kinds`].
     pub harmonics: Option<Harmonics>,
+    /// Only filled by [`Analysis::for_kinds`] when a step kind is asked for.
+    pub step: Option<StepResponse>,
+    /// Only filled by [`Analysis::for_kinds`] when a jitter kind is asked for.
+    pub jitter: Option<PeriodJitter>,
 }
 
 impl Analysis {
@@ -613,7 +771,34 @@ impl Analysis {
             levels,
             timing,
             harmonics: None,
+            step: None,
+            jitter: None,
         }
+    }
+
+    /// Like [`Analysis::new`], plus the extra passes the given kinds need
+    /// (spectral, step response, jitter).
+    pub fn for_kinds(x: &[f32], dt: f64, kinds: impl IntoIterator<Item = MeasureKind>) -> Analysis {
+        let (mut spectral, mut step, mut jitter) = (false, false, false);
+        for k in kinds {
+            spectral |= k.is_spectral();
+            step |= k.is_step();
+            jitter |= k.is_jitter();
+        }
+        let mut a = if spectral {
+            Analysis::with_harmonics(x, dt)
+        } else {
+            Analysis::new(x, dt)
+        };
+        if let Some(lv) = a.levels {
+            if step {
+                a.step = Some(step_response(x, dt, &lv));
+            }
+            if jitter {
+                a.jitter = period_jitter(x, dt, &lv);
+            }
+        }
+        a
     }
 
     /// Like [`Analysis::new`], plus THD/SNR/SINAD/ENOB (one FFT over the
@@ -655,6 +840,10 @@ impl Analysis {
             Snr => h.map(|h| h.snr_db),
             Sinad => h.map(|h| h.sinad_db),
             Enob => h.map(|h| h.enob),
+            Settle => self.step.and_then(|s| s.settle),
+            Ringfreq => self.step.and_then(|s| s.ring_freq),
+            Jitter => self.jitter.map(|j| j.rms),
+            Jitterpp => self.jitter.map(|j| j.pp),
             Phase | Delay | Power => None,
         }
     }
@@ -673,11 +862,7 @@ fn preshoot(lv: &Levels) -> Option<f64> {
 /// One measurement on one record. For several kinds on the same record use
 /// `Analysis::new` (or `with_harmonics`) once and `Analysis::get`.
 pub fn measure(kind: MeasureKind, x: &[f32], dt: f64) -> Option<f64> {
-    if kind.is_spectral() {
-        Analysis::with_harmonics(x, dt).get(kind)
-    } else {
-        Analysis::new(x, dt).get(kind)
-    }
+    Analysis::for_kinds(x, dt, [kind]).get(kind)
 }
 
 /// Any measurement; phase/delay/power compare `a` against `b`, everything
@@ -814,6 +999,141 @@ impl Stats {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+
+    /// Unit step response of a second-order system (ζ < 1) at time `t`.
+    fn second_order(t: f64, zeta: f64, wn: f64) -> f64 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        let wd = wn * (1.0 - zeta * zeta).sqrt();
+        let phi = zeta.acos();
+        1.0 - (-zeta * wn * t).exp() / (1.0 - zeta * zeta).sqrt() * (wd * t + phi).sin()
+    }
+
+    #[test]
+    fn step_response_of_a_second_order_system() {
+        let (zeta, fnat) = (0.2, 20e3);
+        let wn = 2.0 * std::f64::consts::PI * fnat;
+        let dt = 1e-7;
+        let half = 1e-3; // square wave, 1 ms per level
+        let x: Vec<f32> = (0..40_000)
+            .map(|i| {
+                let t = i as f64 * dt;
+                let k = (t / half).floor();
+                let since = t - k * half;
+                let rising = (k as i64) % 2 == 0;
+                // Each level change starts from the settled previous level.
+                let y = second_order(since, zeta, wn);
+                (if rising { y } else { 1.0 - y }) as f32
+            })
+            .collect();
+        // True values from the formula: settling measured from the 50 %
+        // crossing, ringing at the damped natural frequency.
+        let fine = 1e-9;
+        let t50 = (0..)
+            .map(|i| i as f64 * fine)
+            .find(|&t| second_order(t, zeta, wn) >= 0.5)
+            .unwrap();
+        let mut last_out = 0.0;
+        let mut t = 0.0;
+        while t < half {
+            if (second_order(t, zeta, wn) - 1.0).abs() > SETTLE_BAND {
+                last_out = t;
+            }
+            t += fine;
+        }
+        let want_settle = last_out - t50;
+        let want_ring = fnat * (1.0 - zeta * zeta).sqrt();
+        let lv = levels(&x).unwrap();
+        let s = step_response(&x, dt, &lv);
+        let settle = s.settle.unwrap();
+        assert!(
+            (settle - want_settle).abs() < 0.05 * want_settle,
+            "{settle} vs {want_settle}"
+        );
+        let ring = s.ring_freq.unwrap();
+        assert!(
+            (ring - want_ring).abs() < 0.03 * want_ring,
+            "{ring} vs {want_ring}"
+        );
+        // Overshoot of the same record, against exp(−πζ/√(1−ζ²)).
+        let os = Analysis::new(&x, dt).get(MeasureKind::Overshoot).unwrap();
+        let want_os = 100.0 * (-std::f64::consts::PI * zeta / (1.0 - zeta * zeta).sqrt()).exp();
+        assert!((os - want_os).abs() < 1.0, "{os} vs {want_os}");
+    }
+
+    #[test]
+    fn a_clean_square_wave_settles_at_once_and_does_not_ring() {
+        let x: Vec<f32> = (0..10_000)
+            .map(|i| if (i / 1000) % 2 == 0 { 1.0 } else { 0.0 })
+            .collect();
+        let s = step_response(&x, 1e-6, &levels(&x).unwrap());
+        assert!(s.settle.unwrap() <= 1e-6);
+        assert_eq!(s.ring_freq, None);
+        // A sine never settles within 2 %.
+        let sine: Vec<f32> = (0..10_000).map(|i| (i as f32 * 0.01).sin()).collect();
+        assert_eq!(
+            step_response(&sine, 1e-6, &levels(&sine).unwrap()).settle,
+            None
+        );
+    }
+
+    #[test]
+    fn period_jitter_of_a_jittery_clock() {
+        // 1 MHz clock, Gaussian period jitter σ = 2 ns, 50 ns linear edges,
+        // sampled at 100 MS/s.
+        let (dt, sigma, rise) = (1e-8, 2e-9, 5e-8);
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut uniform = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut edges = vec![1e-6];
+        let mut periods = Vec::new();
+        for _ in 0..2000 {
+            let g = (-2.0 * uniform().max(1e-300).ln()).sqrt()
+                * (2.0 * std::f64::consts::PI * uniform()).cos();
+            let p = 1e-6 + sigma * g;
+            periods.push(p);
+            let last = *edges.last().unwrap();
+            edges.push(last + p);
+        }
+        let n = (edges.last().unwrap() / dt) as usize;
+        let mut k = 0;
+        let x: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f64 * dt;
+                while k + 1 < edges.len() && t > edges[k + 1] - rise {
+                    k += 1;
+                }
+                let (r, p) = (edges[k], edges.get(k + 1).map_or(1e-6, |e| e - edges[k]));
+                let f = r + p / 2.0;
+                let ramp = |e: f64| ((t - e) / rise + 0.5).clamp(0.0, 1.0);
+                let v = if t < r + p / 4.0 {
+                    ramp(r)
+                } else if t < f + p / 4.0 {
+                    1.0 - ramp(f)
+                } else {
+                    ramp(edges.get(k + 1).copied().unwrap_or(f64::INFINITY))
+                };
+                v as f32
+            })
+            .collect();
+        let j = period_jitter(&x, dt, &levels(&x).unwrap()).unwrap();
+        let mean = periods.iter().sum::<f64>() / periods.len() as f64;
+        let true_rms =
+            (periods.iter().map(|p| (p - mean).powi(2)).sum::<f64>() / periods.len() as f64).sqrt();
+        assert!(j.periods >= 1990, "{}", j.periods);
+        assert!(
+            (j.rms - true_rms).abs() < 0.1 * true_rms,
+            "{} vs {true_rms}",
+            j.rms
+        );
+        assert!(j.pp > 4.0 * true_rms);
+        assert!((j.mean - 1e-6).abs() < 1e-9);
+    }
     use super::*;
     use crate::testsig::{sine, through_adc};
     use proptest::prelude::*;
@@ -1025,7 +1345,11 @@ mod tests {
                 "\"thd\"",
                 "\"snr\"",
                 "\"sinad\"",
-                "\"enob\""
+                "\"enob\"",
+                "\"settle\"",
+                "\"ringfreq\"",
+                "\"jitter\"",
+                "\"jitterpp\""
             ]
         );
         let k: MeasureKind = serde_json::from_str("\"sinad\"").unwrap();

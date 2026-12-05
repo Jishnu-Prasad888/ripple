@@ -328,6 +328,13 @@ New measurement kinds: `power` (W, `mean(v1 · v2)` with CH2 read as a
 current at 1 V/A; channel ignored), `overshoot` and `preshoot` (%),
 `thd` (%), `snr` and `sinad` (dB), `enob` (bits).
 
+v3 kinds: `settle` (s, 2 % settling time after each edge, from its 50 %
+crossing; only edges that then stay settled for a tenth of the time to
+the next edge count), `ringfreq` (Hz, from the crossings of the final
+level while settling; none if the edge does not ring), `jitter` (s, RMS
+of single periods between rising mid-level crossings) and `jitterpp`
+(s, longest − shortest period).
+
 ### Status additions
 
 ```ts
