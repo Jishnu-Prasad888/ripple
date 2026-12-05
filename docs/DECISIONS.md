@@ -186,3 +186,60 @@ engine stays testable with a simulated generator and has no audio
 dependency. On Linux it links `libasound`: building needs `libasound2-dev`
 (CI must install it next to the webkit packages); at run time only the
 ALSA library that every desktop already has.
+
+## D15: Acceptance criteria for M12–M18 (owner asked for the feature list)
+
+The owner approved the post-redesign feature list except 6022BL logic
+channels, other FX2 scopes and an "explain this signal" card.
+
+**M12 (workflow):** The toolbar shows FFT, XY, Zoom, Math and Cursors as
+pressed/unpressed switches that follow the settings. Math and References
+have their own panel page. `Settings.measureGate` selects the samples
+measurements use: the screen, the span between the time cursors (either
+order; the gate follows the cursors as they move), or the zoom window
+(falling back to the screen when zoom is off). A 1 kHz sine gated to 2.5
+periods measures 1 kHz within 0.5 %; a gate shorter than one period
+reports no frequency rather than a wrong one. Ctrl+Z / Ctrl+Shift+Z (and
+Ctrl+Y) undo and redo settings changes, changes less than 600 ms apart
+form one step, 100 steps are kept, and plot width and theme are never
+part of the history. Text fields keep their own undo. "Changed settings"
+lists every setting that differs from the defaults with its default and a
+reset per row and for all; resets are themselves undoable.
+
+**M13 (analysis):** Formulas accept `+ - * / ^`, parentheses, numbers with
+SI suffixes, `CH1`, `CH2`, `t` and `abs sqrt sin cos exp log min max`;
+a bad formula shows the error position and never stops acquisition.
+Step response on a simulated second-order step reports overshoot within
+1 percentage point and 2 % settling time within 5 %. Period jitter of a
+clock with known Gaussian jitter is within 10 % of the true RMS value.
+The trend plot keeps the last 10 000 values of a chosen measurement. The
+spectrogram scrolls one FFT per frame without lowering the frame rate.
+
+**M14 (search):** Search finds every rising/falling edge, runt and
+glitch (pulse narrower than a width) in the record and every decoded
+byte matching a value; the table lists time and detail, and selecting a
+row centres the view (or the zoom window) on the event.
+
+**M15 (decoders):** 1-Wire (reset, presence, bytes), WS2812 (GRB per
+LED), NEC IR (address, command, repeat), PWM (frequency and duty; servo
+pulse width in µs) and CAN (standard and extended IDs, DLC, data, CRC
+check at a set bit rate) decode simulated streams exactly. sigrok
+decoders load `libsigrokdecode` with `dlopen` at run time: without the
+library the option says how to install it and nothing else changes.
+
+**M16 (reports):** One action writes a self-contained HTML report
+(screenshot, settings, measurements with statistics, notes) that prints
+cleanly to PDF. `.sr` files open in PulseView; VCD files open in GTKWave,
+with analog channels as `real` variables.
+
+**M17 (remote):** An opt-in TCP server on localhost answers `*IDN?`,
+`:RUN`, `:STOP`, `:SINGLE`, settings get/set, `:MEASure?` and waveform
+fetch; the Python module wraps them and has a test against the simulator.
+Event actions run on trigger or on mask failure with a minimum interval,
+and running a command is off until the user enables it.
+
+**M18 (component tester):** With the calibration output driving a
+component through a series resistor, the XY view shows its I–V curve,
+and a resistor, a diode and a capacitor give their textbook shapes on
+the simulator.
+
