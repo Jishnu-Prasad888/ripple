@@ -76,3 +76,48 @@ and used only inside `hantek-usb`. This supersedes the libusb note in D4.
 
 Areas developed on parallel branches record their decisions in
 `docs/decisions/<area>.md` to avoid merge conflicts; this file is the index.
+
+Area logs: [usb](decisions/usb.md) · [dsp](decisions/dsp.md) ·
+[file-sim](decisions/file-sim.md) · [ui](decisions/ui.md) · engine and app
+below.
+
+## D10: Engine design (engine)
+
+Triggers are found by scanning the source channel incrementally as data
+arrives (hysteresis state spans blocks); at each display refresh the
+*newest* trigger whose whole window is in memory is shown, which keeps
+latency to one window plus one frame. Auto mode free-runs after
+max(2 × window, 100 ms) without a trigger. Pause and Stop stop the device
+rather than discard data, so the loss counters stay meaningful. The history
+buffer recycles record buffers once it reaches its RAM budget, so memory is
+flat after warm-up (verified by the soak test). Measurements run at 10 Hz,
+not every frame. Auto-set and calibration run as capture tasks that take
+over the stream and then restore the previous configuration and run state.
+
+## D11: Digital zoom threshold (core)
+
+A V/div counts as native when ±4 divisions use at least 70 % of the chosen
+gain's ADC range (under half a bit lost). The common 100 mV, 200 mV, 500 mV
+and 1 V/div then map exactly onto the four real gains at 78 % of range. The
+gain is chosen from the whole visible span, including the position offset,
+because the 6022BE has no hardware offset: moving a trace off-centre can
+force a less sensitive gain, and the badge says so.
+
+## D12: App shell (app)
+
+If no scope is found at start-up the app runs the simulator and watches for
+the scope every 2 s, switching automatically when it appears, so "plug in
+later" just works. Opening a capture displays the saved record exactly
+(identical measurements) and installs a looping `FileReplay`, so Run
+replays it through the pipeline like a live scope. Settings persist to
+`~/.config/ripple/settings.toml` at most once a second; calibration to
+`~/.config/ripple/calibration/<serial>.toml`, optionally also to EEPROM.
+Frames reach the webview as raw `ArrayBuffer`s on a Tauri channel (one
+copy per frame, at most 60 per second, never per sample block).
+
+New dependencies (app only): `tauri` 2.13.0, `tauri-build` 2.8.0,
+`tauri-plugin-dialog` 2.9.0 (file pickers); `toml` and `directories`
+(settings and standard folders, as planned); `chrono` (local timestamps for
+file names); `base64` and `png` (decode screenshots from the webview for the
+clipboard); `arboard` (clipboard, as planned). Engine: `crossbeam-channel`,
+`serde`, `serde_json`, `thiserror`, `tracing` (all planned).
