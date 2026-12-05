@@ -7,6 +7,7 @@
 //! buffers or reusable state structs and do not allocate per call.
 
 pub mod decimate;
+pub mod fft;
 pub mod measure;
 
 /// Synthetic signals for tests, optionally quantised through the 8-bit ADC.
