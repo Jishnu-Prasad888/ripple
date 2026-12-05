@@ -42,6 +42,9 @@ export class ScopeView {
   private perfTimer: ReturnType<typeof setInterval> | null = null;
   private glError: string | null = null;
 
+  /** Opens a control-panel section (set by main.ts); readout tiles link to it. */
+  onReveal: ((section: string) => void) | null = null;
+
   constructor(private app: App) {
     this.glCanvas = h("canvas", { class: "scope-gl", "aria-hidden": "true" });
     this.overlayCanvas = h("canvas", {
@@ -283,6 +286,10 @@ export class ScopeView {
     const app = this.app;
     const s = app.settings;
     const l = this.getLayout();
+    if (hit?.kind === "tile") {
+      this.onReveal?.(hit.field);
+      return;
+    }
     let drag: Drag | null = null;
     if (hit) drag = this.dragFromHit(hit, p.y, p.x);
     const inZoom = !!l.zoom && (inside(l.zoom, p.x, p.y) || inside(l.lanes[0], p.x, p.y) || inside(l.lanes[1], p.x, p.y));
@@ -353,6 +360,7 @@ export class ScopeView {
         else if (hit.kind === "trig-pos" || hit.kind === "cursor-t0" || hit.kind === "cursor-t1" || hit.kind === "zoom-l" || hit.kind === "zoom-r") cursor = "ew-resize";
         else if (hit.kind === "zoom-region") cursor = "grab";
         else if (hit.kind === "readout") cursor = "text";
+        else if (hit.kind === "tile") cursor = "pointer";
       } else if (!inside(l.yt, p.x, p.y) && !inside(l.xy, p.x, p.y) && !inside(l.zoom, p.x, p.y)) cursor = "default";
       if (this.overlayCanvas.style.cursor !== cursor) this.overlayCanvas.style.cursor = cursor;
       return;

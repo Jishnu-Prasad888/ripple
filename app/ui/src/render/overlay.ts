@@ -19,6 +19,7 @@ import {
   sourceName,
   triggerModeText,
   triggerSummary,
+  triggerTypeName,
   triggerUsesLevel,
 } from "../state/describe";
 import type { Extras } from "../state/extras";
@@ -51,6 +52,8 @@ export type HitKind =
   | "cursor-v0"
   | "cursor-v1"
   | "readout"
+  /** A readout tile's source tag: opens its control-panel section (`field`). */
+  | "tile"
   | "zoom-region"
   | "zoom-l"
   | "zoom-r";
@@ -86,8 +89,8 @@ export interface OverlayInput {
   maskFailColumns?: number;
 }
 
-export const UI_FONT = '"Barlow Semi Condensed", system-ui, sans-serif';
-export const MONO_FONT = '"IBM Plex Mono", ui-monospace, monospace';
+export const UI_FONT = '"Inter Variable", "Inter", system-ui, sans-serif';
+export const MONO_FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
 
 const MATH_SYMBOL: Record<string, string> = {
   add: "+",
@@ -471,7 +474,11 @@ export class Overlay {
 
   // ---- readouts ----
 
-  /** A readout chip: coloured key, label, value and optional tags. Returns its width. */
+  /**
+   * A readout tile: a solid colour tag naming the source, the value, then
+   * optional outlined tags. Returns its width. `section` makes the tag a link
+   * to that control-panel section.
+   */
   private chip(
     x: number,
     y: number,
@@ -483,62 +490,155 @@ export class Overlay {
     selected: boolean,
     field: string,
     ch: number,
+    section = "",
   ): number {
     const ctx = this.ctx;
     const d = this.dpr;
+    const p = this.p;
     const padX = 8 * d;
-    const gap = 6 * d;
-    const h = 22 * d;
-    ctx.font = this.font(11.5, false, 600);
+    const gap = 7 * d;
+    const h = 24 * d;
+    const r = 4 * d;
+    ctx.font = this.font(11.5, false, 650);
     const lw = ctx.measureText(label).width;
     ctx.font = this.font(12, true, 500);
     const vw = ctx.measureText(value).width;
     ctx.font = this.font(10.5, false, 600);
-    const tw = tags.map(([t]) => ctx.measureText(t).width + 8 * d);
-    const keyW = color ? 3 * d : 0;
-    const w = keyW + padX + lw + gap + vw + tw.reduce((a, b) => a + b + 4 * d, 0) + padX;
+    const tw = tags.map(([t]) => ctx.measureText(t).width + 9 * d);
+    const tagW = color ? lw + 12 * d : lw + padX;
+    const w = tagW + gap + vw + tw.reduce((a, b) => a + b + 5 * d, 0) + padX;
     const x0 = align === "left" ? x : x - w;
     const y0 = y - h / 2;
-    ctx.fillStyle = selected ? this.p.raised : rgbCss(this.p.screen, 0);
+    // Tile body.
+    ctx.fillStyle = selected ? p.raised : rgbCss(p.screen, 0.86);
     ctx.beginPath();
-    ctx.roundRect(x0, y0, w, h, 4 * d);
+    ctx.roundRect(x0, y0, w, h, r);
     ctx.fill();
-    if (selected) {
-      ctx.strokeStyle = this.p.lineStrong;
-      ctx.lineWidth = d;
-      ctx.stroke();
-    }
+    ctx.strokeStyle = selected && color ? color : selected ? p.lineStrong : p.line;
+    ctx.lineWidth = d;
+    ctx.beginPath();
+    ctx.roundRect(x0 + 0.5 * d, y0 + 0.5 * d, w - d, h - d, r);
+    ctx.stroke();
+    // Source tag.
+    ctx.textAlign = "left";
+    ctx.font = this.font(11.5, false, 650);
     if (color) {
       ctx.fillStyle = color;
-      ctx.fillRect(x0 + 1 * d, y0 + 4 * d, keyW, h - 8 * d);
+      ctx.beginPath();
+      ctx.roundRect(x0 + 2 * d, y0 + 2 * d, tagW - 2 * d, h - 4 * d, 3 * d);
+      ctx.fill();
+      ctx.fillStyle = p.name === "light" ? "#ffffff" : "#0b0c0e";
+      ctx.fillText(label, x0 + 2 * d + 5 * d, y + 0.5 * d);
+    } else {
+      ctx.fillStyle = p.textDim;
+      ctx.fillText(label, x0 + padX, y + 0.5 * d);
     }
-    let cx = x0 + keyW + padX;
-    ctx.textAlign = "left";
-    ctx.fillStyle = color ?? this.p.textDim;
-    ctx.font = this.font(11.5, false, 600);
-    ctx.fillText(label, cx, y + 0.5 * d);
-    cx += lw + gap;
-    ctx.fillStyle = this.p.text;
+    if (section) this.hit("tile", x0, y0, tagW + 2 * d, h, ch, section);
+    let cx = x0 + tagW + gap;
+    ctx.fillStyle = p.text;
     ctx.font = this.font(12, true, 500);
     ctx.fillText(value, cx, y + 0.5 * d);
     const valueX = cx;
     cx += vw;
     ctx.font = this.font(10.5, false, 600);
     tags.forEach(([t, c], i) => {
-      cx += 4 * d;
+      cx += 5 * d;
       const ww = tw[i] as number;
       ctx.strokeStyle = c;
       ctx.lineWidth = d;
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.75;
       ctx.beginPath();
-      ctx.roundRect(cx + 0.5, y - 7.5 * d, ww - 1, 15 * d, 3 * d);
+      ctx.roundRect(cx + 0.5 * d, y - 7.5 * d, ww - d, 15 * d, 3 * d);
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.fillStyle = c;
-      ctx.fillText(t, cx + 4 * d, y + 0.5 * d);
+      ctx.fillText(t, cx + 4.5 * d, y + 0.5 * d);
       cx += ww;
     });
     if (field) this.hit("readout", valueX - 2 * d, y0, vw + 4 * d, h, ch, field);
+    return w;
+  }
+
+  /**
+   * A two-line settings tile for the signal bar under the plot: a colour
+   * block naming the source, the main setting on top, details below.
+   * `field` / `field2` make the lines wheel- and double-click-editable;
+   * the colour block opens control-panel section `section`.
+   */
+  private tile(
+    x: number,
+    y: number,
+    color: string | null,
+    label: string,
+    main: string,
+    details: [string, string][],
+    align: "left" | "right",
+    selected: boolean,
+    field: string,
+    field2: string,
+    ch: number,
+    section: string,
+  ): number {
+    const ctx = this.ctx;
+    const d = this.dpr;
+    const p = this.p;
+    const h = 40 * d;
+    const r = 5 * d;
+    const padX = 10 * d;
+    ctx.font = this.font(12, false, 650);
+    const lw = ctx.measureText(label).width;
+    const tagW = Math.max(lw + 16 * d, 34 * d);
+    ctx.font = this.font(13.5, true, 500);
+    const mw = ctx.measureText(main).width;
+    ctx.font = this.font(11, false, 500);
+    const sep = "  ·  ";
+    const sw = ctx.measureText(sep).width;
+    const dws = details.map(([t]) => ctx.measureText(t).width);
+    const dw = dws.reduce((a, b) => a + b, 0) + Math.max(0, details.length - 1) * sw;
+    const w = tagW + padX + Math.max(mw, dw) + padX;
+    const x0 = align === "left" ? x : x - w;
+    const y0 = y - h / 2;
+    ctx.fillStyle = selected ? p.raised : rgbCss(p.screen, 0.9);
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, w, h, r);
+    ctx.fill();
+    ctx.strokeStyle = selected && color ? color : selected ? p.lineStrong : p.line;
+    ctx.lineWidth = d;
+    ctx.beginPath();
+    ctx.roundRect(x0 + 0.5 * d, y0 + 0.5 * d, w - d, h - d, r);
+    ctx.stroke();
+    // Colour block.
+    ctx.fillStyle = color ?? p.raised;
+    ctx.beginPath();
+    ctx.roundRect(x0 + 2 * d, y0 + 2 * d, tagW - 2 * d, h - 4 * d, 3.5 * d);
+    ctx.fill();
+    ctx.textAlign = "center";
+    ctx.font = this.font(12, false, 650);
+    ctx.fillStyle = color ? (p.name === "light" ? "#ffffff" : "#0b0c0e") : p.textDim;
+    ctx.fillText(label, x0 + 1 * d + tagW / 2, y + 0.5 * d);
+    this.hit("tile", x0, y0, tagW + 2 * d, h, ch, section);
+    // Lines.
+    const tx = x0 + tagW + padX;
+    const y1 = y0 + 14 * d;
+    const y2 = y0 + 29 * d;
+    ctx.textAlign = "left";
+    ctx.font = this.font(13.5, true, 500);
+    ctx.fillStyle = p.text;
+    ctx.fillText(main, tx, y1);
+    ctx.font = this.font(11, false, 500);
+    let cx = tx;
+    details.forEach(([t, c], i) => {
+      if (i > 0) {
+        ctx.fillStyle = p.textFaint;
+        ctx.fillText(sep, cx, y2);
+        cx += sw;
+      }
+      ctx.fillStyle = c;
+      ctx.fillText(t, cx, y2);
+      cx += dws[i] as number;
+    });
+    if (field) this.hit("readout", tx - 2 * d, y0, mw + 4 * d, h / 2 + 2 * d, ch, field);
+    if (field2) this.hit("readout", tx - 2 * d, y0 + h / 2, dw + 4 * d, h / 2, ch, field2);
     return w;
   }
 
@@ -548,44 +648,39 @@ export class Overlay {
     const y = l.height - (GUTTER.bottom / 2) * d;
     let x = l.yt.x - 6 * d;
     const p = this.p;
-    const gap = 6 * d;
+    const gap = 8 * d;
     for (const ch of [0, 1] as const) {
       const c = s.channels[ch];
       if (!c.enabled) continue;
-      const tags: [string, string][] = [];
-      tags.push([c.coupling === "ac" ? "AC" : "DC", p.textFaint]);
-      if (c.probe === 10) tags.push(["×10", p.textDim]);
-      if (c.invert) tags.push(["inv", p.textDim]);
-      if (st.digitalZoom[ch]) tags.push([`zoom ${zoomWording(ch, st.hardwareGain[ch], c.voltsPerDiv, c.probe).factor}`, p.warn]);
-      if (st.clipping[ch]) tags.push(["clip", p.error]);
-      x += this.chip(x, y, p.channels[ch], `CH${ch + 1}`, `${formatScale(c.voltsPerDiv, "V")}/div`, tags, "left", view.selected === ch, `vpd:${ch}`, ch) + gap;
+      const det: [string, string][] = [[formatSI(c.offset, "V", { sig: 3 }), p.textDim], [c.coupling === "ac" ? "AC" : "DC", p.textDim], [`×${c.probe}`, p.textDim]];
+      if (c.invert) det.push(["inverted", p.textDim]);
+      if (st.digitalZoom[ch]) det.push([`zoom ${zoomWording(ch, st.hardwareGain[ch], c.voltsPerDiv, c.probe).factor}`, p.warn]);
+      if (st.clipping[ch]) det.push(["clipping", p.error]);
+      x += this.tile(x, y, p.channels[ch], `CH${ch + 1}`, `${formatScale(c.voltsPerDiv, "V")}/div`, det, "left", view.selected === ch, `vpd:${ch}`, `offset:${ch}`, ch, "channels") + gap;
     }
     if (s.math.enabled) {
-      x += this.chip(x, y, p.channels[2], "M", `${formatScale(s.math.voltsPerDiv, "V")}/div`, [[mathLabel(s), p.textDim]], "left", view.selected === 2, "vpd:2", 2) + gap;
+      x += this.tile(x, y, p.channels[2], "M", `${formatScale(s.math.voltsPerDiv, "V")}/div`, [[mathLabel(s), p.textDim]], "left", view.selected === 2, "vpd:2", "", 2, "math") + gap;
     }
     for (let slot = 0; slot < REF_SLOTS; slot++) {
       const ref = view.refs[slot];
       if (!ref) continue;
-      x += this.chip(x, y, p.channels[3], `R${slot + 1}`, `${formatScale(ref.voltsPerDiv, "V")}/div`, [], "left", false, "", 3 + slot) + gap;
+      x += this.tile(x, y, p.channels[3], `R${slot + 1}`, `${formatScale(ref.voltsPerDiv, "V")}/div`, [[ref.label || "reference", p.textDim]], "left", false, "", "", 3 + slot, "refs") + gap;
     }
 
-    // Right side: trigger, delay, timebase.
+    // Right side: trigger, then timebase at the far right.
     let rx = l.yt.x + l.yt.w + 6 * d;
     const t = s.trigger;
-    const edge = t.edge === "rising" ? "↑" : "↓";
     const mode = triggerModeText(s);
-    const trigColor = t.type === "decode" ? p.textDim : p.channels[t.source];
-    if ((t.type ?? "edge") === "edge") {
-      rx -= this.chip(rx, y, trigColor, `Trig ${sourceName(t.source)} ${edge}`, formatSI(t.level, "V", { sig: 3 }), [[mode, p.textDim]], "right", false, "level", t.source) + gap;
-    } else {
-      rx -= this.chip(rx, y, trigColor, "Trig", triggerSummary(s), [[mode, p.textDim]], "right", false, triggerUsesLevel(s) ? "level" : "", t.source) + gap;
-    }
-    if (s.timebase.delay !== 0) rx -= this.chip(rx, y, null, "Delay", formatSI(s.timebase.delay, "s", { sig: 4 }), [], "right", false, "delay", 0) + gap;
+    const trigColor = t.type === "decode" ? null : p.channels[t.source];
+    const edgeType = (t.type ?? "edge") === "edge";
+    const trigMain = edgeType ? formatSI(t.level, "V", { sig: 3 }) : triggerSummary(s);
+    const trigDet: [string, string][] = edgeType ? [[sourceName(t.source), p.textDim], [t.edge === "rising" ? "Rising" : "Falling", p.textDim], [mode, p.textDim]] : [[triggerTypeName(t.type), p.textDim], [mode, p.textDim]];
     const roll = o.frame ? (o.frame.flags & FrameFlag.ROLL) !== 0 : false;
-    const timeTags: [string, string][] = [];
-    if (roll) timeTags.push(["roll", p.info]);
-    if (s.acquisition.mode === "ets") timeTags.push([`ETS ×${s.acquisition.etsFactor}`, p.info]);
-    this.chip(rx, y, null, "Time", `${formatScale(s.timebase.secPerDiv, "s")}/div`, timeTags, "right", false, "tdiv", 0);
+    const timeDet: [string, string][] = [[`delay ${formatSI(s.timebase.delay, "s", { sig: 4 })}`, p.textDim]];
+    if (roll) timeDet.push(["roll", p.info]);
+    if (s.acquisition.mode === "ets") timeDet.push([`ETS ×${s.acquisition.etsFactor}`, p.info]);
+    rx -= this.tile(rx, y, null, "Time", `${formatScale(s.timebase.secPerDiv, "s")}/div`, timeDet, "right", false, "tdiv", "delay", 0, "timebase") + gap;
+    this.tile(rx, y, trigColor, "Trig", trigMain, trigDet, "right", false, edgeType || triggerUsesLevel(s) ? "level" : "", "", t.source, "trigger");
   }
 
   // ---- XY / FFT ----

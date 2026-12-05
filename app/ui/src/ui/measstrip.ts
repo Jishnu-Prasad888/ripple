@@ -59,9 +59,10 @@ export class MeasureStrip {
   }
 
   /**
-   * Values and statistics must never be cut. One column per slot; when
-   * something does not fit, stack the statistics in one column, then drop the
-   * value font one step, then wrap onto two rows. Re-checked only when the
+   * Names, values and statistics must never be cut, and the strip stays one
+   * row so the plot keeps its height. One column per slot; when a name or
+   * value does not fit, the name moves above the value; when statistics do
+   * not fit, they stack two to a line. Re-checked only when the
    * strip resizes or a text's length changes.
    */
   private fit(force = false): void {
@@ -72,18 +73,17 @@ export class MeasureStrip {
     this.fitKey = key;
     const cut = (e: Element) => e.scrollWidth > e.clientWidth + 0.5;
     const statsCut = () => shown.some((c) => !c.stats.hidden && [...c.stats.children].some(cut));
-    const valueCut = () => shown.some((c) => cut(c.value));
-    const stages = ["ms-stack", "ms-tight", "ms-wrap"] as const;
+    const valueCut = () => shown.some((c) => cut(c.value) || cut(c.name));
+    const stages = ["ms-stack", "ms-tight"] as const;
     for (const s of stages) toggleClass(this.el, s, false);
     if (statsCut()) toggleClass(this.el, "ms-stack", true);
     if (valueCut()) toggleClass(this.el, "ms-tight", true);
-    if (valueCut() || statsCut()) toggleClass(this.el, "ms-wrap", true);
   }
 
   private openMeasure(): void {
     this.app.updateView((v) => {
       v.panelOpen = true;
-      v.collapsed.measure = false;
+      v.panelTab = "measure";
     });
   }
 

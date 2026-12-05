@@ -73,7 +73,7 @@ export class StatusBar {
     };
     this.stateText = h("span", { class: "sb-state-text" }, "—");
     this.state = h("div", { class: "sb-state", role: "status", "aria-live": "polite" }, h("span", { class: "sb-led" }), this.stateText);
-    this.runBtn = h("button", { class: "sb-btn sb-run", type: "button", title: "Run / stop (R)", onclick: run("run-stop") }, icon(ICONS.play, 15), h("span", {}, "Run"));
+    this.runBtn = h("button", { class: "sb-btn sb-run", type: "button", title: "Run / stop (R): green while acquiring, red when stopped", "aria-pressed": "false", onclick: run("run-stop") }, h("span", { class: "sb-run-lamp" }), h("span", {}, "Run / Stop"));
     this.pauseBtn = h("button", { class: "sb-btn", type: "button", title: "Pause (Space)", "aria-label": "Pause", onclick: run("pause") }, icon(ICONS.pause, 15));
     const single = h("button", { class: "sb-btn sb-text", type: "button", title: "Single acquisition", onclick: run("single") }, "Single");
     const auto = h("button", { class: "sb-btn sb-text", type: "button", title: "Auto-set (A)", onclick: run("autoset") }, "Auto-set");
@@ -249,10 +249,7 @@ export class StatusBar {
     setAttr(this.state, "data-tone", STATE_TONE[st.state]);
     const live = !(st.state === "stopped" || st.state === "paused" || st.state === "disconnected");
     toggleClass(this.runBtn, "is-live", live);
-    const label = this.runBtn.querySelector("span");
-    if (label) setText(label, live ? "Stop" : "Run");
-    const svg = this.runBtn.querySelector("path");
-    if (svg) setAttr(svg, "d", live ? ICONS.stop : ICONS.play);
+    setAttr(this.runBtn, "aria-pressed", live ? "true" : "false");
     toggleClass(this.pauseBtn, "is-on", st.state === "paused");
     setText(this.rate, st.sampleRate ? formatRate(st.sampleRate) : "—");
     setText(this.record, st.recordLength ? `${formatPoints(st.recordLength)}` : "—");

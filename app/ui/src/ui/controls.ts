@@ -5,7 +5,7 @@ import type { Settings } from "../ipc/types";
 import type { App } from "../state/app";
 import { field } from "../state/fields";
 import { formatScale, formatSI } from "../util/si";
-import { h, setAttr, setText, toggleClass } from "./dom";
+import { h, icon, setAttr, setText, toggleClass } from "./dom";
 import { openNumberEditor } from "./numedit";
 
 export interface Control {
@@ -77,10 +77,10 @@ export function stepper(app: App, id: string, label: string, opts: { hint?: (s: 
   };
 }
 
-export function segmented<T extends string | number>(label: string, options: { value: T; label: string; title?: string }[], get: () => T, set: (v: T) => void): Control {
+export function segmented<T extends string | number>(label: string, options: { value: T; label: string; title?: string; icon?: string }[], get: () => T, set: (v: T) => void): Control {
   const lid = nextId("seg");
   const buttons = options.map((o) =>
-    h("button", { class: "seg-btn", type: "button", role: "radio", title: o.title ?? o.label, onclick: () => set(o.value) }, o.label),
+    h("button", { class: "seg-btn", type: "button", role: "radio", title: o.title ?? o.label, onclick: () => set(o.value) }, o.icon ? icon(o.icon, 13) : null, o.label),
   );
   const group = h("div", { class: "seg", role: "radiogroup", "aria-labelledby": lid }, ...buttons);
   const el = h("div", { class: "ctl-row" }, h("span", { class: "ctl-label", id: lid }, label), group);

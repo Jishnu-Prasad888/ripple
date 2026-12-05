@@ -41,7 +41,7 @@ export const DIV_Y = 8;
 export const FFT_DIV_Y = 6;
 
 /** Gutters around the plot, in CSS pixels: markers left/right, readouts top/bottom. */
-export const GUTTER = { left: 24, right: 24, top: 22, bottom: 32 };
+export const GUTTER = { left: 24, right: 24, top: 22, bottom: 52 };
 /** Gap above a lower pane (FFT, eye) and above the zoom view: room for a title chip. */
 export const PANE_GAP = 30;
 export const LANE_H = 22;

@@ -56,7 +56,7 @@ describe("settings defaults", () => {
 describe("trigger summary", () => {
   it("summarises each type compactly", () => {
     const s = defaultSettings();
-    expect(triggerSummary(s)).toBe("CH1 ↑ 0.00 V");
+    expect(triggerSummary(s)).toBe("CH1 rising 0.00 V");
     s.trigger.type = "pulse";
     s.trigger.pulse.t1 = 2e-6;
     expect(triggerSummary(s)).toBe("CH1 pulse < 2.00 µs");
@@ -71,7 +71,7 @@ describe("trigger summary", () => {
     s.trigger.source = 1;
     expect(triggerSummary(s)).toBe("CH2 high > 1.00 ms");
     s.trigger.type = "slope";
-    expect(triggerSummary(s)).toBe("CH2 slope ↑ < 1.00 µs");
+    expect(triggerSummary(s)).toBe("CH2 slope rising < 1.00 µs");
     s.trigger.type = "decode";
     s.trigger.decode = { lane: 1, match: "value", value: 0x41 };
     expect(triggerSummary(s)).toBe("Lane 2 = 0x41");
