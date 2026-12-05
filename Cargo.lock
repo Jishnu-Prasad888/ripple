@@ -3427,6 +3427,7 @@ name = "ripple-engine"
 version = "0.0.1"
 dependencies = [
  "crossbeam-channel",
+ "libloading",
  "ripple-core",
  "ripple-dsp",
  "ripple-file",

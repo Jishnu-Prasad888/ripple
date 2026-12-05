@@ -28,9 +28,12 @@ import {
   type RunState,
   type Settings,
   type SetupInfo,
+  type SigrokDecoded,
+  type SigrokStatus,
   type Status,
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
+import { decoderName } from "../../state/describe";
 import { Formula, mathUses } from "../../state/formula";
 import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
 import { search, type Query } from "./search";
@@ -43,6 +46,8 @@ interface Rec {
   rate: number;
   triggered: boolean;
   channels: [ChannelSettings, ChannelSettings];
+  /** Status.recordSeq while this record is shown. */
+  seq?: number;
 }
 
 interface BodeState {
@@ -163,6 +168,7 @@ export class MockBackend implements Backend {
 
   private state: RunState = "running";
   private rec: Rec | null = null;
+  private recSeq = 0;
   private seq = 0;
   private nextFrameAt = 0;
   private history: Rec[] = [];
@@ -323,6 +329,7 @@ export class MockBackend implements Backend {
     // Real acquisitions cannot outpace their own record length.
     this.nextFrameAt = now + Math.max(1 / 60, roll ? 1 / 30 : dur * 1.05);
     if (!rec) return;
+    rec.seq = ++this.recSeq;
     this.rec = rec;
     this.history.push(rec);
     if (this.history.length > HISTORY_MAX) this.history.shift();
@@ -846,6 +853,7 @@ export class MockBackend implements Backend {
           : { kind: "simulator", name: "Demo signal", serial: "SIM-0001", firmware: "mock", connected: true, file: null },
       sampleRate: rate,
       recordLength: this.rec ? Math.round((this.rec.tEnd - this.rec.tBegin) * this.rec.rate) : 0,
+      recordSeq: this.rec?.seq ?? 0,
       activeChannels: s.channels[1].enabled ? 2 : 1,
       hardwareGain: [g[0].gain, g[1].gain],
       digitalZoom: zoom,
@@ -890,7 +898,7 @@ export class MockBackend implements Backend {
       if (errs[lane] > 0 && s.decoders[lane].enabled) {
         const d = s.decoders[lane];
         const n = errs[lane];
-        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${d.kind === "i2c" ? "I²C" : d.kind.toUpperCase()}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
+        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${decoderName(d)}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
       }
     }
     const lg = this.logger;
@@ -1349,6 +1357,19 @@ export class MockBackend implements Backend {
       this.statusDirty = true;
       if (i >= n) finish(null);
     }, 90);
+  }
+
+  async sigrokStatus(): Promise<SigrokStatus> {
+    return {
+      available: false,
+      version: null,
+      error: "Demo mode runs in the browser, so sigrok decoders are not available here. In the desktop app they need libsigrokdecode: sudo apt install libsigrokdecode4",
+      decoders: [],
+    };
+  }
+
+  async sigrokDecode(): Promise<SigrokDecoded> {
+    throw new Error("sigrok decoders are not available in demo mode");
   }
 
   async bodeStop(): Promise<void> {

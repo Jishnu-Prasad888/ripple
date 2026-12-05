@@ -5,11 +5,12 @@ import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES, zoomWording } from "../ipc/d
 import { MEASURE_KINDS, REF_SLOTS, type DecoderSettings, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
-import { decoderSummary, sourceName, triggerTypeName } from "../state/describe";
+import { decoderChannels, decoderColorChannel, decoderName, decoderSummary, sourceName, triggerTypeName } from "../state/describe";
 import { Formula, FORMULA_MAX_LEN } from "../state/formula";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
 import { group, segmented, select, stepper, toggle, type Control } from "./controls";
+import { sigrokControls } from "./sigrokpanel";
 import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
 
 /** Panel pages, in rail order; each holds one or more sections. */
@@ -421,7 +422,14 @@ export class ControlPanel {
       t2.el.hidden = !(pc === "within" || pc === "outside");
       decValue.el.hidden = t().decode.match !== "value";
       const lane = app.settings.decoders[t().decode.lane];
-      setText(decNote, lane?.enabled ? `On ${decoderSummary(lane)}` : `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`);
+      setText(
+        decNote,
+        !lane?.enabled
+          ? `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`
+          : lane.kind === "sigrok"
+            ? `Lane ${t().decode.lane + 1} runs a sigrok decoder, which decodes after capture and cannot trigger. Use a built-in protocol for decode triggers.`
+            : `On ${decoderSummary(lane)}`,
+      );
       toggleClass(decNote, "warn", !lane?.enabled);
       (source.el.querySelectorAll(".seg-btn")[2] as HTMLButtonElement).disabled = !app.settings.math.enabled;
     });
@@ -642,7 +650,7 @@ export class ControlPanel {
     const app = this.app;
     const lanes = ([0, 1] as const).map((lane) => this.decoderLane(lane));
     const table = h("button", { class: "btn-small wide", type: "button", onclick: () => this.act("decode-table")?.run() }, "Decoded data…");
-    return h("div", { class: "ctl-list" }, ...lanes, h("div", { class: "ctl-actions" }, table), this.note(() => (app.settings.decoders.some((d) => d.enabled) ? "" : "Two lanes of UART, I²C or SPI under the waveform.")));
+    return h("div", { class: "ctl-list" }, ...lanes, h("div", { class: "ctl-actions" }, table), this.note(() => (app.settings.decoders.some((d) => d.enabled) ? "" : "Two lanes of UART, I²C, SPI, 1-Wire, WS2812, NEC IR, PWM or CAN under the waveform.")));
   }
 
   private decoderLane(lane: 0 | 1): HTMLElement {
@@ -735,6 +743,33 @@ export class ControlPanel {
       ],
       [h("p", { class: "ctl-note" }, "Two channels leave no chip select: a word starts at the first clock edge after an idle gap of at least the word gap.")],
     );
+    // Single-line protocols (v3).
+    const onewire = group("sub-list", [this.add(segmented("Channel", chOpts, () => d().onewire.channel, (v) => upd((x) => (x.onewire.channel = v))))], [
+      h("p", { class: "ctl-note" }, "Standard speed. Needs at least 1 MS/s: a 1 bit is a low pulse under 15 µs."),
+    ]);
+    const ws = group("sub-list", [this.add(segmented("Channel", chOpts, () => d().ws2812.channel, (v) => upd((x) => (x.ws2812.channel = v))))], [
+      h("p", { class: "ctl-note" }, "Shows each LED as #RRGGBB. Bits are 1.25 µs long: use 16 MS/s or more."),
+    ]);
+    const nec = group("sub-list", [
+      this.add(segmented("Channel", chOpts, () => d().nec.channel, (v) => upd((x) => (x.nec.channel = v)))),
+      this.add(segmented("Marks", [{ value: "low", label: "Low (IR receiver)" }, { value: "high", label: "High" }], () => (d().nec.activeLow ? "low" : "high"), (v) => upd((x) => (x.nec.activeLow = v === "low")))),
+    ]);
+    const pwm = group("sub-list", [
+      this.add(segmented("Channel", chOpts, () => d().pwm.channel, (v) => upd((x) => (x.pwm.channel = v)))),
+      this.add(segmented("Pulses", [{ value: "high", label: "High" }, { value: "low", label: "Low" }], () => (d().pwm.activeLow ? "low" : "high"), (v) => upd((x) => (x.pwm.activeLow = v === "low")))),
+      this.add(segmented("Show", [{ value: "duty", label: "Duty & frequency" }, { value: "servo", label: "Pulse µs (servo)" }], () => (d().pwm.servo ? "servo" : "duty"), (v) => upd((x) => (x.pwm.servo = v === "servo")))),
+    ]);
+    const can = group(
+      "sub-list",
+      [
+        this.add(segmented("Channel", chOpts, () => d().can.channel, (v) => upd((x) => (x.can.channel = v)))),
+        this.add(stepper(app, `canrate:${lane}`, "Bit rate")),
+        this.add(segmented("Dominant", [{ value: "low", label: "Low (RX pin)" }, { value: "high", label: "High" }], () => (d().can.invert ? "high" : "low"), (v) => upd((x) => (x.can.invert = v === "high")))),
+      ],
+      [h("p", { class: "ctl-note" }, "Probe a transceiver's RX pin, or CAN-H with the ground clip on CAN-L. The CRC is checked; at least 10 samples per bit decode reliably.")],
+    );
+    const sg = this.add(sigrokControls(app, lane));
+    let fmt: Control | null = null;
     // Logic thresholds per channel the lane reads; Auto = midway between levels.
     const thr = ([0, 1] as const).map((ch) => {
       const st = this.add(stepper(app, `thr:${lane}:${ch}`, `CH${ch + 1} threshold`));
@@ -749,18 +784,24 @@ export class ControlPanel {
       "ch-body",
       [
         this.add(
-          segmented(
+          select(
             "Protocol",
             [
               { value: "uart", label: "UART" },
               { value: "i2c", label: "I²C" },
               { value: "spi", label: "SPI" },
+              { value: "onewire", label: "1-Wire" },
+              { value: "ws2812", label: "WS2812 LEDs" },
+              { value: "nec", label: "NEC infrared" },
+              { value: "pwm", label: "PWM / servo" },
+              { value: "can", label: "CAN" },
+              { value: "sigrok", label: "sigrok decoder…" },
             ],
             () => d().kind,
             (v) => upd((x) => (x.kind = v)),
           ),
         ),
-        this.add(
+        (fmt = this.add(
           segmented(
             "Show as",
             [
@@ -772,22 +813,31 @@ export class ControlPanel {
             () => d().format,
             (v) => upd((x) => (x.format = v)),
           ),
-        ),
+        )),
       ],
-      [uart.el, i2c.el, spi.el, ...thr.map((t) => t.row)],
+      [uart.el, i2c.el, spi.el, onewire.el, ws.el, nec.el, pwm.el, can.el, sg.el, ...thr.map((t) => t.row)],
     );
-    this.controls.push(uart, i2c, spi);
+    this.controls.push(uart, i2c, spi, onewire, ws, nec, pwm, can);
     const card = h("div", { class: "ch-card lane-card" }, head, body.el);
     this.dynamic.push(() => {
       const x = d();
-      const col = x.kind === "uart" ? x.uart.channel : x.kind === "i2c" ? x.i2c.sda : x.spi.data;
-      card.style.setProperty("--ch", `var(--ch${col + 1})`);
+      card.style.setProperty("--ch", `var(--ch${decoderColorChannel(x) + 1})`);
       toggleClass(card, "off", !x.enabled);
-      setText(summary, x.enabled ? decoderSummary(x).replace(/^(UART|I²C|SPI) /, "") : "");
+      const name = decoderName(x);
+      const sum = decoderSummary(x);
+      setText(summary, x.enabled ? (sum.startsWith(`${name} `) ? sum.slice(name.length + 1) : sum) : "");
       uart.el.hidden = x.kind !== "uart";
       i2c.el.hidden = x.kind !== "i2c";
       spi.el.hidden = x.kind !== "spi";
-      const used = x.kind === "uart" ? [x.uart.channel] : [0, 1];
+      onewire.el.hidden = x.kind !== "onewire";
+      ws.el.hidden = x.kind !== "ws2812";
+      nec.el.hidden = x.kind !== "nec";
+      pwm.el.hidden = x.kind !== "pwm";
+      can.el.hidden = x.kind !== "can";
+      sg.el.hidden = x.kind !== "sigrok";
+      // sigrok decoders format their own text.
+      if (fmt) fmt.el.hidden = x.kind === "sigrok";
+      const used: number[] = decoderChannels(x);
       for (const t of thr) {
         t.row.hidden = !used.includes(t.ch);
         toggleClass(t.row, "auto", x.threshold[t.ch] === null);

@@ -5,7 +5,7 @@ import { Ann, Chan, SectionKind, type Settings, type Status } from "../types";
 import { maskEnvelope, maskFails } from "./analysis";
 import { MockBackend } from "./backend";
 import { measure, toneMetrics } from "./dsp";
-import { i2cTraffic, spiTraffic, uartTraffic } from "./protocols";
+import { canTraffic, crc15, i2cTraffic, necTraffic, onewireTraffic, pwmTraffic, spiTraffic, uartTraffic, ws2812Traffic } from "./protocols";
 import { ch2Clean } from "./signals";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,6 +26,30 @@ async function run(mut: (s: Settings) => void, ms = 150, prep?: (b: MockBackend)
   await wait(ms);
   return { b, frames, last: frames[frames.length - 1]!, status: status as unknown as Status };
 }
+
+describe("mock v3 protocols", () => {
+  it("uses the CAN CRC-15 the engine checks", () => {
+    expect(crc15([])).toBe(0);
+    expect(crc15([0])).toBe(0);
+    expect(crc15([1])).toBe(0x4599);
+  });
+
+  it("reports the items it encodes", () => {
+    const d = defaultSettings().decoders[0];
+    const codes = (t: { variants: { items: { code: number }[] }[] }) => new Set(t.variants.flatMap((v) => v.items.map((i) => i.code)));
+    expect(codes(onewireTraffic(d.onewire))).toEqual(new Set([Ann.OW_RESET, Ann.OW_PRESENCE, Ann.OW_DATA]));
+    expect(codes(ws2812Traffic(d.ws2812))).toEqual(new Set([Ann.WS_LED, Ann.WS_RESET]));
+    expect(codes(necTraffic(d.nec)).has(Ann.NEC_REPEAT)).toBe(true);
+    expect(codes(pwmTraffic(d.pwm))).toEqual(new Set([Ann.PWM_PERIOD]));
+    const can = canTraffic(d.can);
+    expect(codes(can).has(Ann.CAN_NACK)).toBe(true);
+    // Every CAN frame fits the 500 kb/s period and its items are ordered.
+    for (const v of can.variants) {
+      for (let i = 1; i < v.items.length; i++) expect(v.items[i]!.t0).toBeGreaterThanOrEqual(v.items[i - 1]!.t1 - 1e-12);
+      expect(v.items.at(-1)!.t1).toBeLessThan(can.period);
+    }
+  });
+});
 
 describe("mock serial traffic", () => {
   it("encodes UART bytes with the configured framing", () => {

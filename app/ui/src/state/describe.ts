@@ -2,7 +2,7 @@
 // screenshots, SVG export and the decoded-data table: trigger types and
 // decoder annotations.
 
-import { Ann, ANN_ERRORS, type DecoderFormat, type DecoderSettings, type Settings, type TriggerSource } from "../ipc/types";
+import { Ann, ANN_ERRORS, type DecoderFormat, type DecoderKind, type DecoderSettings, type Settings, type TriggerSource } from "../ipc/types";
 import { formatSI } from "../util/si";
 
 export function sourceName(src: TriggerSource | number): string {
@@ -88,10 +88,39 @@ export function decoderBits(d: DecoderSettings | undefined): number {
   return 8;
 }
 
+const DECODER_NAMES: Record<DecoderKind, string> = {
+  uart: "UART",
+  i2c: "I²C",
+  spi: "SPI",
+  onewire: "1-Wire",
+  ws2812: "WS2812",
+  nec: "NEC IR",
+  pwm: "PWM",
+  can: "CAN",
+  sigrok: "sigrok",
+};
+
 export function decoderName(d: DecoderSettings): string {
-  if (d.kind === "uart") return "UART";
-  if (d.kind === "i2c") return "I²C";
-  return "SPI";
+  if (d.kind === "sigrok") return d.sigrok.decoder ? `sigrok ${d.sigrok.decoder}${d.sigrok.stack ? `→${d.sigrok.stack}` : ""}` : "sigrok";
+  return DECODER_NAMES[d.kind] ?? d.kind;
+}
+
+/** The one input of a single-line decoder, or null for UART/I²C/SPI. */
+function singleLine(d: DecoderSettings): 0 | 1 | null {
+  switch (d.kind) {
+    case "onewire":
+      return d.onewire.channel;
+    case "ws2812":
+      return d.ws2812.channel;
+    case "nec":
+      return d.nec.channel;
+    case "pwm":
+      return d.pwm.channel;
+    case "can":
+      return d.can.channel;
+    default:
+      return null;
+  }
 }
 
 /** One-line description of a lane's configuration, e.g. "UART CH1 115.2 kBd 8N1". */
@@ -102,6 +131,20 @@ export function decoderSummary(d: DecoderSettings): string {
     return `UART CH${u.channel + 1} ${formatSI(u.baud, "Bd", { sig: 4, trim: true })} ${u.dataBits}${par}${u.stopBits}${u.idleLow ? " inv" : ""}`;
   }
   if (d.kind === "i2c") return `I²C SCL CH${d.i2c.scl + 1} SDA CH${d.i2c.sda + 1}`;
+  if (d.kind === "sigrok") {
+    const map = Object.entries(d.sigrok.channels)
+      .map(([id, c]) => `${id} CH${c + 1}`)
+      .join(" ");
+    return `${decoderName(d)}${map ? ` ${map}` : ""}`;
+  }
+  const one = singleLine(d);
+  if (one !== null) {
+    const base = `${decoderName(d)} CH${one + 1}`;
+    if (d.kind === "can") return `${base} ${formatSI(d.can.bitrate, "b/s", { sig: 4, trim: true })}${d.can.invert ? " inv" : ""}`;
+    if (d.kind === "nec") return `${base}${d.nec.activeLow ? "" : " active high"}`;
+    if (d.kind === "pwm") return `${base}${d.pwm.activeLow ? " active low" : ""}${d.pwm.servo ? " servo" : ""}`;
+    return base;
+  }
   const p = d.spi;
   return `SPI CLK CH${p.clk + 1} DATA CH${p.data + 1} mode ${p.cpol * 2 + p.cpha} ${p.bits}-bit ${p.msbFirst ? "MSB" : "LSB"}`;
 }
@@ -110,6 +153,9 @@ export function decoderSummary(d: DecoderSettings): string {
 export function decoderChannels(d: DecoderSettings): (0 | 1)[] {
   if (d.kind === "uart") return [d.uart.channel];
   if (d.kind === "i2c") return [d.i2c.scl, d.i2c.sda];
+  const one = singleLine(d);
+  if (one !== null) return [one];
+  if (d.kind === "sigrok") return [...new Set(Object.values(d.sigrok.channels))].sort();
   return [d.spi.clk, d.spi.data];
 }
 
@@ -117,7 +163,8 @@ export function decoderChannels(d: DecoderSettings): (0 | 1)[] {
 export function decoderColorChannel(d: DecoderSettings): 0 | 1 {
   if (d.kind === "uart") return d.uart.channel;
   if (d.kind === "i2c") return d.i2c.sda;
-  return d.spi.data;
+  if (d.kind === "sigrok") return Object.values(d.sigrok.channels)[0] ?? 0;
+  return singleLine(d) ?? d.spi.data;
 }
 
 const CONTROL_NAMES: Record<number, string> = { 0: "\\0", 7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r", 27: "ESC", 127: "DEL" };
@@ -147,11 +194,14 @@ function hex(n: number, bits: number): string {
 
 export type AnnotationStyle = "data" | "addr" | "error" | "frame" | "ack";
 
+const ADDR_CODES: readonly number[] = [Ann.I2C_ADDRESS, Ann.NEC_ADDRESS, Ann.CAN_ID, Ann.CAN_EXT_ID];
+const FRAME_CODES: readonly number[] = [Ann.I2C_START, Ann.I2C_RESTART, Ann.I2C_STOP, Ann.OW_RESET, Ann.OW_PRESENCE, Ann.WS_RESET, Ann.NEC_REPEAT, Ann.CAN_DLC, Ann.CAN_CRC];
+
 export function annotationStyle(code: number): AnnotationStyle {
   if (ANN_ERRORS.includes(code)) return "error";
-  if (code === Ann.I2C_ADDRESS) return "addr";
-  if (code === Ann.I2C_START || code === Ann.I2C_RESTART || code === Ann.I2C_STOP) return "frame";
-  if (code === Ann.I2C_ACK) return "ack";
+  if (ADDR_CODES.includes(code)) return "addr";
+  if (FRAME_CODES.includes(code)) return "frame";
+  if (code === Ann.I2C_ACK || code === Ann.CAN_ACK) return "ack";
   return "data";
 }
 
@@ -173,6 +223,25 @@ const ANN_NAMES: Record<number, string> = {
   [Ann.I2C_NACK]: "NACK",
   [Ann.SPI_DATA]: "Data",
   [Ann.SPI_INCOMPLETE]: "Incomplete word",
+  [Ann.OW_RESET]: "Reset",
+  [Ann.OW_PRESENCE]: "Presence",
+  [Ann.OW_DATA]: "Data",
+  [Ann.WS_LED]: "LED colour",
+  [Ann.WS_RESET]: "Reset",
+  [Ann.NEC_ADDRESS]: "Address",
+  [Ann.NEC_COMMAND]: "Command",
+  [Ann.NEC_REPEAT]: "Repeat",
+  [Ann.NEC_ERROR]: "Command check error",
+  [Ann.PWM_PERIOD]: "Period",
+  [Ann.CAN_ID]: "Identifier",
+  [Ann.CAN_EXT_ID]: "Extended ID",
+  [Ann.CAN_DLC]: "Data length",
+  [Ann.CAN_DATA]: "Data",
+  [Ann.CAN_CRC]: "CRC",
+  [Ann.CAN_CRC_ERROR]: "CRC error",
+  [Ann.CAN_ACK]: "ACK",
+  [Ann.CAN_NACK]: "No ACK",
+  [Ann.CAN_STUFF_ERROR]: "Stuff error",
 };
 
 export function annotationName(code: number): string {
@@ -183,8 +252,67 @@ export function annotationName(code: number): string {
  * Text for an annotation box, longest first. The lane draws the first form
  * that fits its box and hides the text when none does.
  */
-export function annotationTexts(code: number, value: number, fmt: DecoderFormat, bits = 8): string[] {
+export function annotationTexts(code: number, value: number, fmt: DecoderFormat, bits = 8, ctx: AnnotationContext = {}): string[] {
+  const hx = (v: number, b: number) => formatValue(v, fmt === "ascii" || fmt === "bin" ? "hex" : fmt, b);
   switch (code) {
+    case Ann.OW_RESET:
+    case Ann.WS_RESET:
+      return ["Reset", "Rst", "R"];
+    case Ann.OW_PRESENCE:
+      return ["Presence", "Pres", "P"];
+    case Ann.WS_LED: {
+      const t = `#${value.toString(16).toUpperCase().padStart(6, "0")}`;
+      return [t, t.slice(1)];
+    }
+    case Ann.NEC_ADDRESS: {
+      const t = hx(value, value > 0xff ? 16 : 8);
+      return [`Addr ${t}`, t, short(t)];
+    }
+    case Ann.NEC_COMMAND: {
+      const t = hx(value, 8);
+      return [`Cmd ${t}`, t, short(t)];
+    }
+    case Ann.NEC_ERROR: {
+      const t = hx(value, 8);
+      return [`Cmd ${t} bad check`, `${t}!`, "!"];
+    }
+    case Ann.NEC_REPEAT:
+      return ["Repeat", "Rpt", "R"];
+    case Ann.PWM_PERIOD: {
+      const duty = value / 100;
+      const span = ctx.span ?? 0;
+      if (ctx.servo && span > 0) {
+        const us = Math.round((duty / 100) * span * 1e6);
+        return [`${us} µs`, `${us}`];
+      }
+      const d = `${duty.toFixed(duty < 10 ? 1 : 0)} %`;
+      const out = [d, `${Math.round(duty)}%`];
+      if (span > 0) out.unshift(`${d} ${formatSI(1 / span, "Hz", { sig: 3, trim: true })}`);
+      return out;
+    }
+    case Ann.CAN_ID: {
+      const t = hx(value, 11);
+      return [`ID ${t}`, t, short(t)];
+    }
+    case Ann.CAN_EXT_ID: {
+      const t = hx(value, 18);
+      return [`ExtID ${t}`, t, short(t)];
+    }
+    case Ann.CAN_DLC: {
+      const rtr = (value & 0x100) !== 0;
+      const n = value & 0xf;
+      return rtr ? [`RTR DLC ${n}`, `R${n}`] : [`DLC ${n}`, `${n}`];
+    }
+    case Ann.CAN_CRC:
+      return ["CRC ok", "CRC", "C"];
+    case Ann.CAN_CRC_ERROR:
+      return [`CRC ${hx(value, 15)} bad`, "CRC!", "!"];
+    case Ann.CAN_ACK:
+      return ["ACK", "A"];
+    case Ann.CAN_NACK:
+      return ["No ACK", "NACK", "N"];
+    case Ann.CAN_STUFF_ERROR:
+      return ["Stuff error", "Stuff", "!"];
     case Ann.I2C_START:
       return ["Start", "S"];
     case Ann.I2C_RESTART:
@@ -225,8 +353,16 @@ function short(t: string): string {
   return t;
 }
 
+/** What a decoder's annotation text may depend on beyond its value. */
+export interface AnnotationContext {
+  /** Seconds from start to end. */
+  span?: number;
+  /** PWM lane shows pulse widths (servo). */
+  servo?: boolean;
+}
+
 /** Full text for tables and tooltips. */
-export function annotationLong(code: number, value: number, fmt: DecoderFormat, bits = 8): string {
-  const texts = annotationTexts(code, value, fmt, bits);
+export function annotationLong(code: number, value: number, fmt: DecoderFormat, bits = 8, ctx: AnnotationContext = {}): string {
+  const texts = annotationTexts(code, value, fmt, bits, ctx);
   return texts[0] ?? "";
 }

@@ -458,3 +458,29 @@ pub async fn bode_start(
 pub fn bode_stop(state: State<'_, AppState>) -> CmdResult<()> {
     state.engine.bode_stop().map_err(err)
 }
+
+/// libsigrokdecode's state and decoder list; loads it on first call.
+#[tauri::command]
+pub async fn sigrok_status() -> CmdResult<ripple_engine::sigrok::SigrokStatus> {
+    tauri::async_runtime::spawn_blocking(ripple_engine::sigrok::status)
+        .await
+        .map_err(err)
+}
+
+/// Run lane `lane`'s sigrok decoder over the record on screen.
+#[tauri::command]
+pub async fn sigrok_decode(
+    state: State<'_, AppState>,
+    lane: usize,
+) -> CmdResult<ripple_engine::sigrok::LaneDecoded> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = engine
+            .snapshot()
+            .map_err(err)?
+            .ok_or_else(|| "nothing to decode yet".to_string())?;
+        ripple_engine::sigrok::decode_lane(&snap, lane)
+    })
+    .await
+    .map_err(err)?
+}

@@ -5,6 +5,7 @@
 // whole object is sent with apply_settings, and the normalised result
 // replaces the local copy unless the user has changed something since.
 
+import { SigrokStore } from "./sigrok";
 import type { Backend } from "../ipc/backend";
 import { cloneSettings, defaultSettings, emptyStatus, withDefaults } from "../ipc/defaults";
 import { decodeFrame, type Frame } from "../ipc/frame";
@@ -54,6 +55,8 @@ export class App {
   view: ViewState;
   /** Latest decoder, histogram and eye sections (kept briefly between frames). */
   readonly extras = new Extras();
+  /** sigrok decoder list and lane results (v3). */
+  readonly sigrok: SigrokStore;
   /** Mask counts at the last reset; the display shows counts since then. */
   private maskBase = { tested: 0, failed: 0 };
 
@@ -65,6 +68,7 @@ export class App {
   private sendScheduled = false;
 
   constructor(readonly backend: Backend) {
+    this.sigrok = new SigrokStore(backend, () => this.emit("view"));
     const theme = loadThemePref();
     this.settings.theme = theme;
     this.palette = palette(theme);
@@ -140,6 +144,7 @@ export class App {
     this.framesReceived++;
     this.lastFrameAt = performance.now();
     this.extras.update(this.frame, this.settings, this.lastFrameAt);
+    this.sigrok.tick(this.settings.decoders, this.status.recordSeq);
     this.emit("frame");
   }
 
@@ -148,6 +153,7 @@ export class App {
     // The engine restarted its count (settings changed): follow it.
     const m = st.mask;
     if (!m || m.tested < this.maskBase.tested) this.maskBase = { tested: 0, failed: 0 };
+    this.sigrok.tick(this.settings.decoders, st.recordSeq);
     this.emit("status");
   }
 

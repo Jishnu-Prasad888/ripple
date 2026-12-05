@@ -973,6 +973,7 @@ impl Processor {
         } else {
             (self.settings.window_secs() * s.sample_rate) as u64
         };
+        s.record_seq = if self.have_view { self.view.seq } else { 0 };
         s.active_channels = cfg.channels.count() as u8;
         s.hardware_gain = [cfg.gain[0].factor(), cfg.gain[1].factor()];
         for ch in 0..2 {
@@ -1008,8 +1009,7 @@ impl Processor {
             s.messages.push(Badge {
                 level: BadgeLevel::Warn,
                 code: codes::DECODE_ERROR,
-                text: "Decoder errors in this record (framing, parity, NACK or incomplete word)"
-                    .into(),
+                text: "Decoder errors in this record (framing, parity, NACK, CRC, stuffing or incomplete word)".into(),
             });
         }
         if let Some((tested, failed)) = fi.mask.filter(|m| m.1 > 0) {

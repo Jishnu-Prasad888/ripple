@@ -243,3 +243,20 @@ component through a series resistor, the XY view shows its I–V curve,
 and a resistor, a diode and a capacitor give their textbook shapes on
 the simulator.
 
+
+## D16: libsigrokdecode through dlopen (engine)
+
+sigrok decoders run in libsigrokdecode, a C library embedding Python.
+Linking it would make it a hard dependency of every build and package,
+so the engine loads it at run time with `libloading` (=0.9.1, already in
+the tree through Tauri) and degrades to a message with the install
+command when it is missing. The C structs are read by the layouts in
+0.5's `libsigrokdecode.h`; 0.6 inserts one list (`tags`) into
+`struct srd_decoder`, so the version is checked first and other versions
+are refused rather than misread. The library and its interpreter live on
+one worker thread; the annotation callback, called from decoder threads,
+only appends under a mutex. Results travel as JSON from a command rather
+than in frames: they are text, and a slow Python decoder must never hold
+up acquisition. The engine test that runs a real decoder is `#[ignore]`d
+and was run against the Ubuntu 24.04 package (0.5.3, extracted without
+installing): UART, MIDI stacked on UART, and a missing-channel error.

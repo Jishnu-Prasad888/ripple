@@ -765,7 +765,7 @@ impl Renderer {
     ) {
         let vf = rec.valid_from;
         for lane in 0..2 {
-            let d = settings.decoders[lane];
+            let d = &settings.decoders[lane];
             if !d.enabled
                 || (0..2u8).any(|ch| d.uses_channel(ch) && usize::from(ch) >= rec.channels)
             {
@@ -779,7 +779,9 @@ impl Renderer {
                     128.0
                 }
             });
-            let spec = DecoderSpec::new(&d, rec.rate_hz(), th);
+            let Some(spec) = DecoderSpec::new(d, rec.rate_hz(), th) else {
+                continue;
+            };
             let b: &[u8] = if rec.channels == 2 {
                 &rec.data[1][vf..]
             } else {

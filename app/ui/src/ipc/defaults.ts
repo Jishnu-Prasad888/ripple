@@ -12,6 +12,12 @@ export function defaultDecoder(): DecoderSettings {
     uart: { channel: 0, baud: 115200, dataBits: 8, parity: "none", stopBits: 1, idleLow: false },
     i2c: { scl: 0, sda: 1 },
     spi: { clk: 0, data: 1, cpol: 0, cpha: 0, bits: 8, msbFirst: true, gap: 10e-6 },
+    onewire: { channel: 0 },
+    ws2812: { channel: 0 },
+    nec: { channel: 0, activeLow: true },
+    pwm: { channel: 0, activeLow: false, servo: false },
+    can: { channel: 0, bitrate: 500000, invert: false },
+    sigrok: { decoder: "", channels: {}, options: {}, stack: "", stackOptions: {}, row: "" },
   };
 }
 
@@ -81,7 +87,12 @@ function merge(into: Record<string, unknown>, from: Record<string, unknown>): vo
     const v = from[k];
     if (v === undefined) continue;
     if (isObj(d)) {
-      if (isObj(v)) merge(d, v);
+      // An empty default is an open-ended map (sigrok channels and
+      // options): take it whole.
+      if (isObj(v)) {
+        if (Object.keys(d).length === 0) into[k] = structuredClone(v);
+        else merge(d, v);
+      }
     } else if (Array.isArray(d)) {
       if (!Array.isArray(v)) continue;
       // Fixed-length tuples of objects (channels, decoders) merge per element;
@@ -111,6 +122,7 @@ export function emptyStatus(): Status {
     source: { kind: "none", name: "No source", serial: null, firmware: null, connected: false, file: null },
     sampleRate: 0,
     recordLength: 0,
+    recordSeq: 0,
     activeChannels: 2,
     hardwareGain: [1, 1],
     digitalZoom: [false, false],

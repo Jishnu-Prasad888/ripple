@@ -2601,3 +2601,23 @@ kbd {
 .dt tr.cur td {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
+
+/* sigrok lane options (v3) */
+.sigrok-opt {
+  width: 150px;
+  height: 28px;
+  font: 500 var(--fs-m) / 1 var(--mono);
+}
+
+.sigrok-opt.invalid {
+  border-color: var(--error);
+}
+
+.sigrok-missing {
+  color: var(--text-dim);
+  user-select: text;
+}
+
+.ctl-note.error {
+  color: var(--error);
+}

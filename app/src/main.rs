@@ -61,6 +61,8 @@ fn main() {
             commands::list_audio_outputs,
             commands::bode_start,
             commands::bode_stop,
+            commands::sigrok_status,
+            commands::sigrok_decode,
         ])
         .build(tauri::generate_context!());
     match app {

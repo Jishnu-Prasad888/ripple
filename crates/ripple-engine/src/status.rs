@@ -184,6 +184,9 @@ pub struct Status {
     pub source: Source,
     pub sample_rate: f64,
     pub record_length: u64,
+    /// v3: sequence number of the record on screen; changes whenever a
+    /// new record (or another history entry) is shown.
+    pub record_seq: u64,
     pub active_channels: u8,
     pub hardware_gain: [u8; 2],
     pub digital_zoom: [bool; 2],
@@ -210,6 +213,7 @@ impl Default for Status {
             source: Source::default(),
             sample_rate: 0.0,
             record_length: 0,
+            record_seq: 0,
             active_channels: 2,
             hardware_gain: [1, 1],
             digital_zoom: [false; 2],

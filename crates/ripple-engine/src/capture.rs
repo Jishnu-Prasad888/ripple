@@ -186,9 +186,10 @@ pub enum TriggerShape {
         cond: SlopeCondition,
         time: f64,
     },
-    /// Fires at the start of each decoded item that matches.
+    /// Fires at the start of each decoded item that matches. A sigrok lane
+    /// has no decoder here and never fires.
     Decode {
-        decoder: DecoderSpec,
+        decoder: Option<DecoderSpec>,
         matcher: DecodeMatch,
         value: u32,
     },
@@ -376,7 +377,7 @@ impl Recorder {
                 r => Some(TriggerFilter::new(r, s.sample_rate_hz)),
             };
             self.decoder = match &s.shape {
-                TriggerShape::Decode { decoder, .. } => Some(decoder.build()),
+                TriggerShape::Decode { decoder, .. } => decoder.map(|d| d.build()),
                 _ => None,
             };
         }

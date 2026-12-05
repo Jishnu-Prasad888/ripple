@@ -10,6 +10,7 @@ pub mod logger;
 pub mod processor;
 pub mod render;
 pub mod settings;
+pub mod sigrok;
 pub mod status;
 pub mod triggering;
 

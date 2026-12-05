@@ -11,6 +11,8 @@ import type {
   ExportFormat,
   MeasureChannel,
   RunAction,
+  SigrokDecoded,
+  SigrokStatus,
   Settings,
   SetupInfo,
   Status,
@@ -122,6 +124,12 @@ export class TauriBackend implements Backend {
   }
   bodeStop(): Promise<void> {
     return invoke("bode_stop");
+  }
+  sigrokStatus(): Promise<SigrokStatus> {
+    return invoke<SigrokStatus>("sigrok_status");
+  }
+  sigrokDecode(lane: 0 | 1): Promise<SigrokDecoded> {
+    return invoke<SigrokDecoded>("sigrok_decode", { lane });
   }
 
   async pickOpenCapture(): Promise<string | null> {
