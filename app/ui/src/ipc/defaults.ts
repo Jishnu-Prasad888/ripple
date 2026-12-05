@@ -46,7 +46,7 @@ export function defaultSettings(): Settings {
       fft: { enabled: false, source: 0, window: "hann", scale: "db", averages: 1 },
       zoom: { enabled: false, center: 0, factor: 10 },
     },
-    math: { enabled: false, op: "sub", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
+    math: { enabled: false, op: "sub", formula: "(CH1-CH2)*10", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
     measurements: [
       { kind: "freq", channel: 0 },
       { kind: "vpp", channel: 0 },

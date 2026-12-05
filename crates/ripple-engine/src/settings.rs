@@ -454,16 +454,29 @@ pub struct Display {
     pub zoom: ZoomSettings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MathSettings {
     pub enabled: bool,
     pub op: MathOp,
+    /// Used when `op` is `formula` (v3), e.g. `(CH1-CH2)*10`.
+    pub formula: String,
     pub a: u8,
     pub b: u8,
     pub cutoff_hz: f64,
     pub volts_per_div: f64,
     pub offset: f64,
+}
+
+impl MathSettings {
+    /// True if the math channel reads channel `ch` (0 or 1).
+    pub fn uses(&self, ch: u8) -> bool {
+        if self.op == MathOp::Formula {
+            let name = if ch == 0 { "ch1" } else { "ch2" };
+            return self.formula.to_ascii_lowercase().contains(name);
+        }
+        self.a == ch || (self.op.is_binary() && self.b == ch)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -698,6 +711,7 @@ impl Default for MathSettings {
         MathSettings {
             enabled: false,
             op: MathOp::Add,
+            formula: "(CH1-CH2)*10".to_string(),
             a: 0,
             b: 1,
             cutoff_hz: 1000.0,
@@ -858,6 +872,13 @@ impl Settings {
         m.b = m.b.min(1);
         m.cutoff_hz = finite_or(m.cutoff_hz, 1000.0).clamp(0.01, 1e8);
         m.volts_per_div = finite_or(m.volts_per_div, 1.0).clamp(1e-6, 1e6);
+        if m.formula.len() > ripple_dsp::formula::MAX_LEN {
+            let mut end = ripple_dsp::formula::MAX_LEN;
+            while !m.formula.is_char_boundary(end) {
+                end -= 1;
+            }
+            m.formula.truncate(end);
+        }
         self.measurements.truncate(MAX_MEASUREMENTS);
         for s in &mut self.measurements {
             s.channel = s.channel.min(2);
@@ -878,16 +899,13 @@ impl Settings {
 
     /// Whether CH2 has to be streamed.
     pub fn needs_ch2(&self) -> bool {
-        let math_ch2 = self.math.enabled && (self.math.a == 1 || self.math.b == 1);
+        let math_ch2 = self.math.enabled && self.math.uses(1);
         let an = &self.analysis;
         self.channels[1].enabled
             || math_ch2
             || self.display.xy
             || (self.trigger.source == 1 && !self.roll())
-            || (self.trigger.source == 2
-                && self.math.enabled
-                && (self.math.a == 1 || self.math.b == 1)
-                && !self.roll())
+            || (self.trigger.source == 2 && math_ch2 && !self.roll())
             || self.decoders.iter().any(|d| d.enabled && d.uses_channel(1))
             || (an.histogram.enabled && an.histogram.source == 1)
             || (an.eye.enabled && an.eye.source == 1)

@@ -2448,3 +2448,51 @@ kbd {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
 }
+
+/* Math formula */
+
+.formula-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+.formula-input {
+  width: 100%;
+  font: 500 var(--fs-m) / 1 var(--mono);
+}
+
+.formula-input.invalid {
+  border-color: var(--error);
+}
+
+.formula-msg {
+  margin: 0;
+}
+
+.formula-msg.error {
+  color: var(--error);
+}
+
+.formula-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--sunken);
+  color: var(--text-dim);
+  font: 500 var(--fs-s) / 1 var(--mono);
+  cursor: pointer;
+}
+
+.chip-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text-faint) 70%, var(--line-strong));
+}

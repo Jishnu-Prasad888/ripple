@@ -101,6 +101,7 @@ const MATH_SYMBOL: Record<string, string> = {
 
 export function mathLabel(s: Settings): string {
   const m = s.math;
+  if (m.op === "formula") return m.formula.length > 28 ? `${m.formula.slice(0, 27)}…` : m.formula;
   const a = `CH${m.a + 1}`;
   const b = `CH${m.b + 1}`;
   if (m.op in MATH_SYMBOL) return `${a} ${MATH_SYMBOL[m.op]} ${b}`;

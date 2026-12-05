@@ -198,7 +198,8 @@ export type MathOp =
   | "integrate"
   | "differentiate"
   | "lowpass"
-  | "highpass";
+  | "highpass"
+  | "formula";
 export type Theme = "dark" | "light";
 
 /** 0 CH1, 1 CH2, 2 MATH. */
@@ -339,6 +340,8 @@ export interface DisplaySettings {
 export interface MathSettings {
   enabled: boolean;
   op: MathOp;
+  /** Used when op is "formula" (v3), e.g. "(CH1-CH2)*10". */
+  formula: string;
   a: ChannelIndex;
   b: ChannelIndex;
   cutoffHz: number;

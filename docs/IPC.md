@@ -159,7 +159,10 @@ interface Settings {
            scale: "db" | "linear"; averages: number };
   };
   math: { enabled: boolean;
-          op: "add" | "sub" | "mul" | "div" | "integrate" | "differentiate" | "lowpass" | "highpass";
+          op: "add" | "sub" | "mul" | "div" | "integrate" | "differentiate" | "lowpass" | "highpass"
+            | "formula";                                 // v3
+          formula: string;   // v3, used by "formula": e.g. "(CH1-CH2)*10", ≤ 256 bytes,
+                             // grammar in crates/ripple-dsp/src/formula.rs
           a: 0 | 1; b: 0 | 1; cutoffHz: number; voltsPerDiv: number; offset: number };
   measurements: { kind: MeasureKind; channel: 0 | 1 | 2 }[];   // up to 8
   measureStats: boolean;

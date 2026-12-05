@@ -11,6 +11,7 @@ pub mod autoset;
 pub mod decimate;
 pub mod decode;
 pub mod fft;
+pub mod formula;
 pub mod math;
 pub mod measure;
 pub mod tone;
