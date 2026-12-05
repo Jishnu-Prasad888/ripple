@@ -6,7 +6,7 @@
 // layout) or, per frame, when it shows frame-dependent values (tracking
 // cursors, spectrum peaks), so text formatting stays off the steady-state path.
 
-import { MEASURE_INFO } from "../ipc/defaults";
+import { MEASURE_INFO, zoomWording } from "../ipc/defaults";
 import type { Frame } from "../ipc/frame";
 import { FrameFlag, REF_SLOTS, type Settings, type Status } from "../ipc/types";
 import type { ViewState } from "../state/view";
@@ -510,7 +510,7 @@ export class Overlay {
       tags.push([c.coupling === "ac" ? "AC" : "DC", p.textFaint]);
       if (c.probe === 10) tags.push(["×10", p.textDim]);
       if (c.invert) tags.push(["inv", p.textDim]);
-      if (st.digitalZoom[ch]) tags.push(["dig zoom", p.warn]);
+      if (st.digitalZoom[ch]) tags.push([`zoom ${zoomWording(ch, st.hardwareGain[ch], c.voltsPerDiv, c.probe).factor}`, p.warn]);
       if (st.clipping[ch]) tags.push(["clip", p.error]);
       x += this.chip(x, y, p.channels[ch], `CH${ch + 1}`, `${formatScale(c.voltsPerDiv, "V")}/div`, tags, "left", view.selected === ch, `vpd:${ch}`, ch) + gap;
     }

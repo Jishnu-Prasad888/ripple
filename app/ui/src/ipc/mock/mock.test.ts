@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultSettings, pickGain } from "../defaults";
+import { defaultSettings, pickGain, zoomWording } from "../defaults";
 import { decodeFrame, findSection, type Frame } from "../frame";
 import { FrameFlag, SectionKind, type Status } from "../types";
 import { MockBackend, normaliseSettings } from "./backend";
@@ -65,6 +65,12 @@ describe("mock settings", () => {
     expect(pickGain(0.2, 1).factor).toBeCloseTo(0.998, 2);
     const d = defaultSettings();
     expect(d.channels.map((c) => pickGain(c.voltsPerDiv, c.probe).digitalZoom)).toEqual([false, false]);
+  });
+
+  it("words digital zoom with its factor and the hardware range", () => {
+    expect(zoomWording(0, 1, 0.4, 1).long).toBe("CH1 digital zoom ×2.5: hardware range ±5.12 V");
+    expect(zoomWording(1, 10, 0.05, 10).long).toBe("CH2 digital zoom ×20: hardware range ±5.12 V");
+    expect(zoomWording(0, 10, 0.05, 1).short).toBe("CH1 digital zoom ×2");
   });
 });
 

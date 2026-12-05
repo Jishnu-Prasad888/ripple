@@ -1,5 +1,6 @@
 // Top status bar: run state, transport buttons, acquisition facts, badges, source.
 
+import { zoomWording } from "../ipc/defaults";
 import type { Badge, RunState } from "../ipc/types";
 import type { App } from "../state/app";
 import { formatPoints, formatRate, formatSI } from "../util/si";
@@ -112,6 +113,14 @@ export class StatusBar {
     this.update();
   }
 
+  /** Zoom badges get their wording from hardwareGain and V/div, whatever the backend wrote. */
+  private describe(b: Badge): Badge {
+    if (b.code !== "zoom-ch1" && b.code !== "zoom-ch2") return b;
+    const ch = b.code === "zoom-ch1" ? 0 : 1;
+    const c = this.app.settings.channels[ch];
+    return { ...b, text: zoomWording(ch, this.app.status.hardwareGain[ch], c.voltsPerDiv, c.probe).long };
+  }
+
   private update(): void {
     const st = this.app.status;
     const s = this.app.settings;
@@ -139,7 +148,7 @@ export class StatusBar {
     const extra: Badge[] = [];
     if (st.perf.lostBlocks > 0 && !st.messages.some((m) => m.code === "lost-samples"))
       extra.push({ level: "error", code: "lost-samples", text: `${st.perf.lostBlocks} blocks lost` });
-    const all = [...st.messages.filter((m) => m.code !== "file-replay"), ...extra];
+    const all = [...st.messages.filter((m) => m.code !== "file-replay"), ...extra].map((b) => this.describe(b));
     const key = all.map((b) => `${b.level}:${b.code}:${b.text}`).join("|");
     if (key !== this.badgeKey) {
       this.badgeKey = key;
@@ -167,9 +176,8 @@ function badgeLabel(b: Badge): string {
     case "clip-ch2":
       return "CH2 clipping";
     case "zoom-ch1":
-      return "CH1 digital zoom";
     case "zoom-ch2":
-      return "CH2 digital zoom";
+      return b.text.split(":")[0] ?? b.text;
     case "lost-samples":
       return "Lost samples";
     case "disconnected":

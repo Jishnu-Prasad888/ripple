@@ -1,5 +1,6 @@
 // Default settings and client-side helpers that mirror backend rules.
 
+import { formatSI } from "../util/si";
 import type { MeasureKind, MeasureUnit, Settings, Status } from "./types";
 
 export function defaultSettings(): Settings {
@@ -104,6 +105,19 @@ export function pickGain(voltsPerDiv: number, probe: number): { gain: number; ra
     }
   }
   return { gain: 1, range: fullScale(1), digitalZoom: false, factor: zoomFactor(1, voltsPerDiv, probe) };
+}
+
+/**
+ * Wording for a channel's digital zoom from Status.hardwareGain and the V/div,
+ * e.g. "CH1 digital zoom ×2.5: hardware range ±5.12 V". The range is at the probe tip.
+ */
+export function zoomWording(ch: 0 | 1, gain: number, voltsPerDiv: number, probe: number): { factor: string; short: string; long: string } {
+  const g = gain > 0 ? gain : 1;
+  const f = zoomFactor(g, voltsPerDiv, probe);
+  const factor = `×${parseFloat(f.toPrecision(f >= 10 ? 3 : 2))}`;
+  const range = `±${formatSI(fullScale(g) * probe, "V", { sig: 3, trim: true })}`;
+  const short = `CH${ch + 1} digital zoom ${factor}`;
+  return { factor, short, long: `${short}: hardware range ${range}` };
 }
 
 export const SAMPLE_RATES: readonly number[] = [

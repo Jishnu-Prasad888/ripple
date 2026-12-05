@@ -1,6 +1,6 @@
 // Right-hand control panel: Channels, Timebase, Trigger, Measure, Display, Math, References.
 
-import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES } from "../ipc/defaults";
+import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES, zoomWording } from "../ipc/defaults";
 import { MEASURE_KINDS, REF_SLOTS, type MeasureChannel, type MeasureKind } from "../ipc/types";
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
@@ -90,7 +90,7 @@ export class ControlPanel {
       const body = group("ch-body", [
         this.add(
           stepper(app, `vpd:${ch}`, "Scale", {
-            hint: () => (app.status.digitalZoom[ch] ? "digital zoom" : null),
+            hint: () => (app.status.digitalZoom[ch] ? `digital zoom ${zoomWording(ch, app.status.hardwareGain[ch], c().voltsPerDiv, c().probe).factor}` : null),
           }),
         ),
         this.add(stepper(app, `offset:${ch}`, "Position")),
@@ -113,7 +113,7 @@ export class ControlPanel {
         toggleClass(card, "selected", app.view.selected === ch);
         const g = app.status.hardwareGain[ch];
         setText(gain, app.status.source.kind === "none" ? "" : `gain ×${g}`);
-        gain.title = app.status.digitalZoom[ch] ? "This V/div is a digital zoom of the hardware range" : "Hardware gain in use";
+        gain.title = app.status.digitalZoom[ch] ? zoomWording(ch, g, c().voltsPerDiv, c().probe).long : `Hardware gain ×${g}: native range for this V/div`;
         toggleClass(gain, "zoom", app.status.digitalZoom[ch]);
       });
       return card;
