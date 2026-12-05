@@ -66,6 +66,10 @@ fn measurement(s: &Status, kind: MeasureKind, ch: u8) -> Option<f64> {
 fn settings() -> Settings {
     let mut s = Settings::default();
     s.timebase.sec_per_div = 500e-6; // 5 ms window: 5 periods of 1 kHz
+    // 1 MS/s keeps these functional tests independent of runner speed (an
+    // unoptimised simulator cannot generate 30 MB/s on a small CI machine);
+    // full-rate streaming is covered by the release-mode soak test.
+    s.acquisition.sample_rate = Some(1_000_000);
     s.channels[0].volts_per_div = 0.5;
     s.measurements = vec![
         MeasurementSel {
