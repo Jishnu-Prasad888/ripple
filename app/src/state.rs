@@ -234,3 +234,24 @@ fn write_settings(s: &Settings) -> Result<(), String> {
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// settings.toml round-trips every v2 field, including the decoder
+    /// thresholds' "auto" (TOML has no null).
+    #[test]
+    fn settings_roundtrip_through_toml() {
+        let mut s = Settings::default();
+        s.decoders[0].threshold = [Some(1.25), None];
+        s.analysis.eye.bit_rate = Some(9600.0);
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back, s);
+        let d = Settings::default();
+        let back: Settings = toml::from_str(&toml::to_string_pretty(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+    }
+}
