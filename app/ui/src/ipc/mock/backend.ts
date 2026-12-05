@@ -31,7 +31,8 @@ import {
   type Status,
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
-import { Fft, measure, toneMetrics, type ToneMetrics } from "./dsp";
+import { Formula, mathUses } from "../../state/formula";
+import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
 import { EYE_BIT_RATE, SignalModel } from "./signals";
 
 interface Rec {
@@ -431,7 +432,7 @@ export class MockBackend implements Backend {
     const mask = s.analysis.mask;
     for (const ch of [0, 1] as const) {
       const cs = rec.channels[ch];
-      const used = s.channels[ch].enabled || (needMath && (s.math.a === ch || s.math.b === ch)) || (mask.enabled && mask.source === ch);
+      const used = s.channels[ch].enabled || (needMath && mathUses(s.math, ch)) || (mask.enabled && mask.source === ch);
       if (!used) continue;
       const { range } = pickGain(cs.voltsPerDiv, cs.probe);
       const mn = this.mins[ch] as Float32Array;
@@ -450,17 +451,17 @@ export class MockBackend implements Backend {
         }
         w.section(SectionKind.Samples, ch, 0, [this.samples.subarray(0, n)]);
       }
-      if (zoom && (s.channels[ch].enabled || (s.math.enabled && (s.math.a === ch || s.math.b === ch)))) {
+      if (zoom && (s.channels[ch].enabled || (s.math.enabled && mathUses(s.math, ch)))) {
         this.renderColumns(rec, ch, zStart, zStep, cols, this.zMins[ch] as Float32Array, this.zMaxs[ch] as Float32Array);
         if (s.channels[ch].enabled) w.section(SectionKind.ZoomTrace, ch, 0, [[zStart, zStep], this.zMins[ch] as Float32Array, this.zMaxs[ch] as Float32Array]);
       }
     }
 
     if (needMath) {
-      this.computeMath(cols, tStep, this.mins, this.maxs, this.mathV);
+      this.computeMath(cols, left, tStep, this.mins, this.maxs, this.mathV);
       if (s.math.enabled) w.section(SectionKind.Trace, Chan.MATH, 0, [this.mathV, this.mathV]);
       if (zoom && s.math.enabled) {
-        this.computeMath(cols, zStep, this.zMins, this.zMaxs, this.zMath);
+        this.computeMath(cols, zStart, zStep, this.zMins, this.zMaxs, this.zMath);
         w.section(SectionKind.ZoomTrace, Chan.MATH, 0, [[zStart, zStep], this.zMath, this.zMath]);
       }
     }
@@ -527,6 +528,26 @@ export class MockBackend implements Backend {
       w.section(SectionKind.Histogram, src, 0, [[v0, dv], this.hist]);
     }
 
+    if (a.jitter.enabled) {
+      const src = a.jitter.source;
+      const ps = src === 2 ? periods(this.mathV, cols, (10 * s.timebase.secPerDiv) / cols) : periods(this.meas[src], this.measN, this.measDt);
+      if (ps.length >= 2) {
+        const n = ps.length;
+        const mean = ps.reduce((x, y) => x + y, 0) / n;
+        const rms = Math.sqrt(ps.reduce((x, p) => x + (p - mean) ** 2, 0) / n);
+        const half = Math.max(4 * rms, ((Math.max(...ps) - Math.min(...ps)) / 2) * 1.05, 0.01 * mean);
+        const bins = Math.max(16, Math.min(1024, a.jitter.bins));
+        const p0 = mean - half;
+        const dp = (2 * half) / bins;
+        const counts = new Float32Array(bins);
+        for (const p of ps) {
+          const k = Math.floor((p - p0) / dp);
+          if (k >= 0 && k < bins) counts[k] = (counts[k] as number) + 1;
+        }
+        w.section(SectionKind.PeriodHistogram, src, 0, [[p0, dp, mean, rms], counts]);
+      }
+    }
+
     if (a.eye.enabled) {
       const src = a.eye.source;
       const cs = rec.channels[src];
@@ -576,8 +597,33 @@ export class MockBackend implements Backend {
     }
   }
 
-  private computeMath(cols: number, dt: number, mins: Float32Array[], maxs: Float32Array[], out: Float32Array): void {
+  private formula: { src: string; f: Formula | null } | null = null;
+  private colA = new Float32Array(0);
+  private colB = new Float32Array(0);
+
+  private computeMath(cols: number, t0: number, dt: number, mins: Float32Array[], maxs: Float32Array[], out: Float32Array): void {
     const m = this.settings.math;
+    if (m.op === "formula") {
+      if (this.formula?.src !== m.formula) {
+        let f: Formula | null = null;
+        try {
+          f = Formula.parse(m.formula);
+        } catch {
+          f = null;
+        }
+        this.formula = { src: m.formula, f };
+      }
+      const f = this.formula.f;
+      if (!f) return void out.fill(NaN, 0, cols);
+      if (this.colA.length < cols) (this.colA = new Float32Array(cols)), (this.colB = new Float32Array(cols));
+      for (const [ch, col] of [[0, this.colA], [1, this.colB]] as const) {
+        const lo = mins[ch] as Float32Array;
+        const hi = maxs[ch] as Float32Array;
+        for (let i = 0; i < cols; i++) col[i] = ((lo[i] as number) + (hi[i] as number)) / 2;
+      }
+      f.eval([this.colA.subarray(0, cols), this.colB.subarray(0, cols)], t0, dt, out, cols);
+      return;
+    }
     const A = mins[m.a] as Float32Array;
     const Amx = maxs[m.a] as Float32Array;
     const B = mins[m.b] as Float32Array;

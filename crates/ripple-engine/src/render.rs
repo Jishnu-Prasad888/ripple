@@ -16,7 +16,8 @@ use ripple_dsp::analysis::{self, Ets, EyeDiagram, mask};
 use ripple_dsp::decimate;
 use ripple_dsp::decode::Annotation;
 use ripple_dsp::fft::{Averaging, Spectrum};
-use ripple_dsp::math::{self, FilterOrder, MathConfig, WaveformAverager};
+use ripple_dsp::formula::Formula;
+use ripple_dsp::math::{self, FilterOrder, MathConfig, MathOp, WaveformAverager};
 use ripple_dsp::measure::{self, Analysis, Stats};
 use ripple_dsp::xy::xy_decimate;
 
@@ -102,6 +103,9 @@ pub struct Renderer {
     volts: [Vec<f32>; 2],
     volts_ok: [bool; 2],
     math: Vec<f32>,
+    /// The last formula text and its compiled form (None if it failed).
+    formula: Option<(String, Option<Formula>)>,
+    formula_stack: Vec<Vec<f32>>,
     tmp: Vec<f32>,
     samples: Vec<f32>,
     spectrum: Option<(usize, WindowSel, Spectrum)>,
@@ -117,6 +121,7 @@ pub struct Renderer {
     ann_out: Vec<f32>,
     hist: Vec<u32>,
     hist_out: Vec<f32>,
+    periods: Vec<f64>,
     eye: Option<((usize, u8, u32, u32), EyeDiagram)>,
     eye_out: Vec<f32>,
     eye_bit_rate: Option<f64>,
@@ -147,6 +152,8 @@ impl Renderer {
             volts: Default::default(),
             volts_ok: [false; 2],
             math: Vec::new(),
+            formula: None,
+            formula_stack: Vec::new(),
             tmp: Vec::new(),
             samples: Vec::new(),
             spectrum: None,
@@ -162,6 +169,7 @@ impl Renderer {
             ann_out: Vec::new(),
             hist: Vec::new(),
             hist_out: Vec::new(),
+            periods: Vec::new(),
             eye: None,
             eye_out: Vec::new(),
             eye_bit_rate: None,
@@ -215,6 +223,76 @@ impl Renderer {
 
     /// Convert channel `ch` of `rec` to display volts (probe, invert, software
     /// AC coupling and averaging applied) into `self.volts[ch]`.
+    /// Fill `self.math` for this record. False (and `math` emptied) when
+    /// a source channel is missing or the formula does not compile.
+    fn compute_math(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+    ) -> bool {
+        let m = &settings.math;
+        if m.op == MathOp::Formula {
+            if self
+                .formula
+                .as_ref()
+                .is_none_or(|(src, _)| *src != m.formula)
+            {
+                self.formula = Some((m.formula.clone(), Formula::parse(&m.formula).ok()));
+            }
+            let uses = match &self.formula {
+                Some((_, Some(f))) => [f.uses(0), f.uses(1)],
+                _ => {
+                    self.math.clear();
+                    return false;
+                }
+            };
+            if (uses[1] && rec.channels < 2) || rec.channels == 0 {
+                self.math.clear();
+                return false;
+            }
+            for (ch, used) in uses.into_iter().enumerate() {
+                if used {
+                    self.ensure_volts(rec, cal, settings, ch);
+                }
+            }
+            let Some((_, Some(f))) = &self.formula else {
+                return false;
+            };
+            let n = rec.len();
+            self.math.resize(n, 0.0);
+            let empty: &[f32] = &[];
+            let pick = |ch: usize| if uses[ch] { &self.volts[ch][..] } else { empty };
+            let chans = [pick(0), pick(1)];
+            let t0 = -view.trigger_index * view.dt;
+            f.eval(chans, t0, view.dt, &mut self.formula_stack, &mut self.math);
+            return true;
+        }
+        let (a, b) = (m.a as usize, m.b as usize);
+        if a >= rec.channels || b >= rec.channels {
+            self.math.clear();
+            return false;
+        }
+        self.ensure_volts(rec, cal, settings, a);
+        self.ensure_volts(rec, cal, settings, b);
+        let n = self.volts[a].len();
+        self.math.resize(n, 0.0);
+        let cfg = MathConfig {
+            op: m.op,
+            cutoff_hz: m.cutoff_hz,
+            order: FilterOrder::default(),
+        };
+        math::compute(
+            &cfg,
+            &self.volts[a],
+            &self.volts[b],
+            view.dt,
+            &mut self.math,
+        );
+        true
+    }
+
     fn ensure_volts(&mut self, rec: &Record, cal: &Calibration, settings: &Settings, ch: usize) {
         if self.volts_ok[ch] || ch >= rec.channels {
             return;
@@ -389,41 +467,21 @@ impl Renderer {
         }
 
         // Math channel.
-        let m = settings.math;
-        if m.enabled {
-            let (a, b) = (m.a as usize, m.b as usize);
-            if a < rec.channels && b < rec.channels {
-                self.ensure_volts(rec, cal, settings, a);
-                self.ensure_volts(rec, cal, settings, b);
-                let n = self.volts[a].len();
-                self.math.resize(n, 0.0);
-                let cfg = MathConfig {
-                    op: m.op,
-                    cutoff_hz: m.cutoff_hz,
-                    order: FilterOrder::default(),
-                };
-                math::compute(
-                    &cfg,
-                    &self.volts[a],
-                    &self.volts[b],
-                    view.dt,
-                    &mut self.math,
-                );
-                decimate::trace_f32(
-                    &self.math[vf..],
-                    view.start - vf as f64,
-                    view.len,
-                    interp,
-                    &mut self.min[2],
-                    &mut self.max[2],
-                );
-                self.writer.section(
-                    SectionKind::Trace,
-                    frame::channel::MATH,
-                    0,
-                    &[&self.min[2], &self.max[2]],
-                );
-            }
+        if settings.math.enabled && self.compute_math(rec, cal, settings, &view) {
+            decimate::trace_f32(
+                &self.math[vf..],
+                view.start - vf as f64,
+                view.len,
+                interp,
+                &mut self.min[2],
+                &mut self.max[2],
+            );
+            self.writer.section(
+                SectionKind::Trace,
+                frame::channel::MATH,
+                0,
+                &[&self.min[2], &self.max[2]],
+            );
         }
 
         // Zoom window: the same decimation over a narrower span, so far in
@@ -470,7 +528,7 @@ impl Renderer {
         if fs.enabled {
             let src = fs.source as usize;
             let have = if src == 2 {
-                m.enabled && !self.math.is_empty()
+                settings.math.enabled && !self.math.is_empty()
             } else {
                 src < rec.channels
             };
@@ -526,6 +584,7 @@ impl Renderer {
         self.render_decoders(rec, cal, settings, &view, &mut info);
         if measure_now {
             self.render_histogram(rec, cal, settings, &view);
+            self.render_period_histogram(rec, cal, settings, &view);
             self.render_eye(rec, cal, settings, &view, columns);
         }
         if !settings.analysis.eye.enabled {
@@ -596,12 +655,7 @@ impl Renderer {
                 &[&head, &self.zmin[ch], &self.zmax[ch]],
             );
         }
-        let m = settings.math;
-        let math_ok = m.enabled
-            && (m.a as usize) < rec.channels
-            && (m.b as usize) < rec.channels
-            && self.math.len() == rec.len()
-            && self.math.len() > vf;
+        let math_ok = settings.math.enabled && self.math.len() == rec.len() && self.math.len() > vf;
         if math_ok {
             decimate::trace_f32(
                 &self.math[vf..],
@@ -785,6 +839,76 @@ impl Renderer {
             .section(SectionKind::Histogram, src as u8, 0, &[&self.hist_out]);
     }
 
+    /// Timing histogram of the single periods of the source, over the
+    /// measurement gate. Bins span mean ± max(4·rms, half the spread).
+    fn render_period_histogram(
+        &mut self,
+        rec: &Record,
+        cal: &Calibration,
+        settings: &Settings,
+        view: &View,
+    ) {
+        let h = settings.analysis.jitter;
+        if !h.enabled {
+            return;
+        }
+        let src = usize::from(h.source.min(2));
+        let r = Self::gate_range(settings, view, rec.len());
+        let r = r.start.max(rec.valid_from)..r.end.max(rec.valid_from);
+        let data: &[f32] = if src == 2 {
+            if !settings.math.enabled || self.math.len() < r.end {
+                return;
+            }
+            &self.math[r]
+        } else {
+            if src >= rec.channels {
+                return;
+            }
+            self.ensure_volts(rec, cal, settings, src);
+            &self.volts[src][r]
+        };
+        self.periods.clear();
+        if let Some(lv) = measure::levels(data) {
+            let periods = &mut self.periods;
+            measure::each_period(data, view.dt, &lv, |p| periods.push(p));
+        }
+        let n = self.periods.len();
+        if n < 2 {
+            return;
+        }
+        let mean = self.periods.iter().sum::<f64>() / n as f64;
+        let rms = (self.periods.iter().map(|p| (p - mean).powi(2)).sum::<f64>() / n as f64).sqrt();
+        let (lo, hi) = self
+            .periods
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &p| {
+                (a.min(p), b.max(p))
+            });
+        // At least ±1 % of the period, so a clean clock is one bar in the middle.
+        let half = (4.0 * rms).max(0.5 * (hi - lo) * 1.05).max(0.01 * mean);
+        let bins = (h.bins as usize).clamp(16, 1024);
+        let p0 = mean - half;
+        let dp = 2.0 * half / bins as f64;
+        self.hist.clear();
+        self.hist.resize(bins, 0);
+        for &p in &self.periods {
+            let k = ((p - p0) / dp).floor();
+            if k >= 0.0 && (k as usize) < bins {
+                self.hist[k as usize] += 1;
+            }
+        }
+        self.hist_out.clear();
+        self.hist_out
+            .extend_from_slice(&[p0 as f32, dp as f32, mean as f32, rms as f32]);
+        self.hist_out.extend(self.hist.iter().map(|&c| c as f32));
+        self.writer.section(
+            SectionKind::PeriodHistogram,
+            src as u8,
+            0,
+            &[&self.hist_out],
+        );
+    }
+
     /// Eye diagram folded on the (recovered) bit clock.
     fn render_eye(
         &mut self,
@@ -926,14 +1050,11 @@ impl Renderer {
                     } else {
                         &self.volts[ch][r.clone()]
                     };
-                    let spectral = sel
+                    let kinds = sel
                         .iter()
-                        .any(|x| usize::from(x.channel) == ch && x.kind.is_spectral());
-                    analysis[ch] = Some(if spectral {
-                        Analysis::with_harmonics(data, view.dt)
-                    } else {
-                        Analysis::new(data, view.dt)
-                    });
+                        .filter(|x| usize::from(x.channel) == ch)
+                        .map(|x| x.kind);
+                    analysis[ch] = Some(Analysis::for_kinds(data, view.dt, kinds));
                 }
                 analysis[ch].as_ref().and_then(|a| a.get(s.kind))
             };
@@ -1130,6 +1251,28 @@ mod tests {
     }
 
     #[test]
+    fn period_histogram_section() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3;
+        s.display.columns = 500;
+        s.analysis.jitter.enabled = true;
+        s.analysis.jitter.bins = 64;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let mut r = Renderer::new();
+        let (bytes, _) = r.render(&rec, &Calibration::default(), &s, 0, true);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        let h = sections
+            .iter()
+            .find(|x| x.kind == SectionKind::PeriodHistogram as u8)
+            .unwrap();
+        assert_eq!(h.values.len(), 4 + 64);
+        let mean = f64::from(h.values[2]);
+        assert!((mean - 1e-3).abs() < 1e-6, "{mean}");
+        let counts: f32 = h.values[4..].iter().sum();
+        assert!(counts >= 8.0, "{counts}"); // ten periods on screen
+    }
+
+    #[test]
     fn gate_ranges() {
         let mut s = Settings::default();
         s.timebase.sec_per_div = 1e-3; // 10 ms window
@@ -1149,6 +1292,29 @@ mod tests {
         // Zoom gate without a zoom window falls back to the screen.
         s.display.zoom.enabled = false;
         assert_eq!(Renderer::gate_range(&s, &view, n), view.range(n));
+    }
+
+    #[test]
+    fn formula_math_matches_builtin_op() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-3;
+        s.display.columns = 500;
+        s.math.enabled = true;
+        s.math.op = math::MathOp::Sub;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let cal = Calibration::default();
+        let mut r = Renderer::new();
+        r.render(&rec, &cal, &s, 0, false);
+        let want: Vec<f32> = r.math.iter().map(|v| v * 10.0).collect();
+        s.math.op = math::MathOp::Formula;
+        s.math.formula = "(CH1 - CH2) * 10".into();
+        r.render(&rec, &cal, &s, 0, false);
+        assert_eq!(r.math.len(), want.len());
+        assert!(r.math.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-4));
+        // A broken formula draws nothing and does not panic.
+        s.math.formula = "CH1 +".into();
+        r.render(&rec, &cal, &s, 0, false);
+        assert!(r.math.is_empty());
     }
 
     #[test]

@@ -46,7 +46,7 @@ export function defaultSettings(): Settings {
       fft: { enabled: false, source: 0, window: "hann", scale: "db", averages: 1 },
       zoom: { enabled: false, center: 0, factor: 10 },
     },
-    math: { enabled: false, op: "sub", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
+    math: { enabled: false, op: "sub", formula: "(CH1-CH2)*10", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
     measurements: [
       { kind: "freq", channel: 0 },
       { kind: "vpp", channel: 0 },
@@ -62,6 +62,7 @@ export function defaultSettings(): Settings {
     decoders: [defaultDecoder(), defaultDecoder()],
     analysis: {
       histogram: { enabled: false, source: 0, bins: 256 },
+      jitter: { enabled: false, source: 0, bins: 256 },
       eye: { enabled: false, source: 0, bitRate: null },
       mask: { enabled: false, source: 0, reference: 0, toleranceX: 0.2, toleranceY: 0.4, stopOnFail: false },
     },
@@ -154,6 +155,10 @@ export const MEASURE_INFO: Record<MeasureKind, { label: string; unit: MeasureUni
   snr: { label: "SNR", unit: "dB", title: "Signal-to-noise ratio" },
   sinad: { label: "SINAD", unit: "dB", title: "Signal to noise and distortion" },
   enob: { label: "ENOB", unit: "bits", title: "Effective number of bits" },
+  settle: { label: "Settle", unit: "s", title: "Settling time (2 %)" },
+  ringfreq: { label: "Ring", unit: "Hz", title: "Ringing frequency" },
+  jitter: { label: "Jitter", unit: "s", title: "Period jitter (RMS)" },
+  jitterpp: { label: "Jit pp", unit: "s", title: "Period jitter (peak to peak)" },
 };
 
 /** Hardware gains of the 6022BE, most sensitive first. */

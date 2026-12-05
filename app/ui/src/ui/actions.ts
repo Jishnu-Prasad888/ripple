@@ -28,6 +28,9 @@ export interface UiHooks {
   /** Open (expand and scroll to) a control-panel section. */
   revealSection(id: string): void;
   openChanges(): void;
+  openJitter(): void;
+  openTrend(): void;
+  openSpectrogram(): void;
 }
 
 export interface Action {
@@ -222,6 +225,9 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
       },
     },
     { id: "bode", title: "Bode plot", group: "Analysis", keys: ["B"], run: () => ui.openBode() },
+    { id: "jitter", title: "Jitter: timing histogram of single periods", group: "Analysis", keys: ["J"], run: () => ui.openJitter() },
+    { id: "trend", title: "Trend of a measurement over time", group: "Analysis", keys: ["N"], run: () => ui.openTrend() },
+    { id: "spectrogram", title: "Spectrogram (FFT waterfall)", group: "Analysis", keys: ["W"], run: () => ui.openSpectrogram() },
     { id: "probe-comp", title: "Probe compensation helper", group: "Analysis", keys: ["P"], run: () => ui.openProbeComp() },
     { id: "cal-output", title: "Calibration output settings", group: "Analysis", keys: ["G"], run: () => ui.revealSection("calout") },
 
@@ -399,6 +405,9 @@ const KEY_MAP: Record<string, string> = {
   "shift+n": "mask-reset",
   "shift+e": "ets",
   b: "bode",
+  j: "jitter",
+  n: "trend",
+  w: "spectrogram",
   p: "probe-comp",
   g: "cal-output",
   "shift+l": "logger",

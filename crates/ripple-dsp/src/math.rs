@@ -24,6 +24,8 @@ pub enum MathOp {
     Differentiate,
     Lowpass,
     Highpass,
+    /// A custom formula (`crate::formula`); the caller evaluates it.
+    Formula,
 }
 
 impl MathOp {
@@ -255,6 +257,7 @@ pub fn compute(cfg: &MathConfig, a: &[f32], b: &[f32], dt: f64, out: &mut [f32])
             };
             Biquad::new(kind, cfg.order, cfg.cutoff_hz, 1.0 / dt).process_record(a, out);
         }
+        MathOp::Formula => out.fill(f32::NAN),
     }
 }
 

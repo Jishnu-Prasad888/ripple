@@ -57,6 +57,10 @@ pub enum SectionKind {
     /// (seconds from the trigger to the centre of column 0, seconds per
     /// column, volts).
     ZoomTrace = 8,
+    /// Timing histogram of single periods (v3): `[p0, dp, mean, rms,
+    /// n0, n1, …]`; bin `i` counts periods in `[p0 + i·dp, p0 + (i+1)·dp)`,
+    /// seconds. `mean` and `rms` are over every period, binned or not.
+    PeriodHistogram = 9,
 }
 
 impl SectionKind {
@@ -70,6 +74,7 @@ impl SectionKind {
             6 => SectionKind::Histogram,
             7 => SectionKind::Density,
             8 => SectionKind::ZoomTrace,
+            9 => SectionKind::PeriodHistogram,
             _ => return None,
         })
     }
@@ -366,6 +371,7 @@ mod tests {
         assert_eq!(s[3].values.len(), 6);
         assert!(annotation::is_error(annotation::I2C_NACK));
         assert!(!annotation::is_error(annotation::I2C_ACK));
-        assert!(SectionKind::from_u8(9).is_none());
+        assert_eq!(SectionKind::from_u8(9), Some(SectionKind::PeriodHistogram));
+        assert!(SectionKind::from_u8(10).is_none());
     }
 }

@@ -6,6 +6,7 @@ import { MEASURE_KINDS, REF_SLOTS, type DecoderSettings, type MeasureChannel, ty
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
 import { decoderSummary, sourceName, triggerTypeName } from "../state/describe";
+import { Formula, FORMULA_MAX_LEN } from "../state/formula";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
 import { group, segmented, select, stepper, toggle, type Control } from "./controls";
@@ -182,6 +183,9 @@ export class ControlPanel {
         item("calibration", "Calibrate", ICONS.wand, "Measure offsets and gains with the wizard"),
         item("probe-comp", "Probe compensation", ICONS.single, "Adjust a ×10 probe against the square wave"),
         item("bode", "Bode plot", ICONS.bode, "Frequency response through the sound card"),
+        item("jitter", "Jitter", ICONS.jitter, "Timing histogram of single periods"),
+        item("trend", "Trend", ICONS.trend, "Any measurement plotted over time"),
+        item("spectrogram", "Spectrogram", ICONS.waterfall, "FFT waterfall, newest at the top"),
         item("logger", "Data logger", ICONS.rec, "Record measurements over time"),
         item("captures", "Captures", ICONS.folder, "Browse saved .ripple captures"),
         item("setups", "Setups", ICONS.layers, "Save and recall instrument settings"),
@@ -570,6 +574,8 @@ export class ControlPanel {
     const cutoff = this.add(stepper(app, "cutoff", "Cutoff"));
     const b = this.add(segmented("B", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => m().b, (v) => app.update((s) => (s.math.b = v))));
     const label = h("p", { class: "ctl-note math-label" });
+    const formula = this.add(formulaField(app));
+    const a = this.add(segmented("A", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => m().a, (v) => app.update((s) => (s.math.a = v))));
     const c = group("ctl-list", [
       this.add(toggle("Math on", () => m().enabled, (v) => app.update((s) => (s.math.enabled = v)))),
       this.add(
@@ -584,12 +590,14 @@ export class ControlPanel {
             { value: "differentiate", label: "dA/dt" },
             { value: "lowpass", label: "Low-pass A" },
             { value: "highpass", label: "High-pass A" },
+            { value: "formula", label: "Formula" },
           ],
           () => m().op,
           (v) => app.update((s) => (s.math.op = v)),
         ),
       ),
-      this.add(segmented("A", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => m().a, (v) => app.update((s) => (s.math.a = v)))),
+      formula,
+      a,
       b,
       cutoff,
       this.add(stepper(app, "vpd:2", "Scale")),
@@ -598,6 +606,8 @@ export class ControlPanel {
     c.el.prepend(label);
     this.dynamic.push(() => {
       const op = m().op;
+      formula.el.hidden = op !== "formula";
+      a.el.hidden = op === "formula";
       b.el.hidden = !(op === "add" || op === "sub" || op === "mul" || op === "div");
       cutoff.el.hidden = !(op === "lowpass" || op === "highpass");
       setText(label, m().enabled ? mathLabel(app.settings) : "Off. Combine or filter the channels.");
@@ -895,4 +905,49 @@ export class ControlPanel {
     });
     return el;
   }
+}
+
+/** The formula editor: checked as it is typed, sent only when it compiles. */
+function formulaField(app: App): Control {
+  const examples = ["(CH1-CH2)*10", "CH1*CH2", "abs(CH1)", "sqrt(CH1^2+CH2^2)"];
+  const input = h("input", { class: "field formula-input", type: "text", spellcheck: "false", autocomplete: "off", "aria-label": "Formula", maxlength: String(FORMULA_MAX_LEN) });
+  const msg = h("p", { class: "ctl-note formula-msg", role: "status", "aria-live": "polite" });
+  const check = () => {
+    const err = Formula.check(input.value);
+    toggleClass(input, "invalid", !!err);
+    input.setAttribute("aria-invalid", err ? "true" : "false");
+    setText(msg, err ? `${err.message} (character ${err.pos + 1})` : "CH1, CH2, t (s), + − × ÷ ^, abs sqrt sin cos exp log min max, SI suffixes like 10k.");
+    toggleClass(msg, "error", !!err);
+    return !err;
+  };
+  input.addEventListener("input", () => {
+    if (check() && input.value !== app.settings.math.formula) app.update((s) => (s.math.formula = input.value));
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") input.blur();
+  });
+  input.addEventListener("blur", () => {
+    // An unfinished formula goes back to the last one that worked.
+    if (!check()) {
+      input.value = app.settings.math.formula;
+      check();
+    }
+  });
+  const chips = h(
+    "div",
+    { class: "formula-examples" },
+    ...examples.map((x) =>
+      h("button", { class: "chip-btn", type: "button", onclick: () => ((input.value = x), check(), app.update((s) => (s.math.formula = x))) }, x),
+    ),
+  );
+  const el = h("div", { class: "formula-box" }, input, msg, chips);
+  return {
+    el,
+    update() {
+      if (document.activeElement !== input && input.value !== app.settings.math.formula) {
+        input.value = app.settings.math.formula;
+        check();
+      }
+    },
+  };
 }

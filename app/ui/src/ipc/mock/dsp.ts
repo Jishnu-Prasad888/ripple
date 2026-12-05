@@ -152,6 +152,26 @@ export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: numbe
       return edgeTime(x, n, L.base + 0.1 * (L.top - L.base), L.base + 0.9 * (L.top - L.base), true, dt);
     case "fall":
       return edgeTime(x, n, L.base + 0.1 * (L.top - L.base), L.base + 0.9 * (L.top - L.base), false, dt);
+    case "jitter":
+    case "jitterpp": {
+      if (rise.length < 3) return null;
+      let mean = 0;
+      let m2 = 0;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = 1; i < rise.length; i++) {
+        const p = ((rise[i] as number) - (rise[i - 1] as number)) * dt;
+        const d = p - mean;
+        mean += d / i;
+        m2 += d * (p - mean);
+        lo = Math.min(lo, p);
+        hi = Math.max(hi, p);
+      }
+      return kind === "jitter" ? Math.sqrt(m2 / (rise.length - 1)) : hi - lo;
+    }
+    case "settle":
+    case "ringfreq":
+      return stepResponse(x, n, dt, L, kind);
     case "phase":
     case "delay": {
       if (!other || !period || rise.length < 1) return null;
@@ -169,6 +189,59 @@ export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: numbe
     }
   }
   return null;
+}
+
+/** Settling time (2 %) or ringing frequency, averaged over every edge that settles (as the engine's step_response). */
+function stepResponse(x: Float32Array, n: number, dt: number, L: { top: number; base: number }, kind: "settle" | "ringfreq"): number | null {
+  const amp = L.top - L.base;
+  const edges = [...rise.map((t) => ({ t, up: true })), ...fall.map((t) => ({ t, up: false }))].sort((a, b) => a.t - b.t);
+  const tol = 0.02 * amp;
+  let sum = 0;
+  let count = 0;
+  for (let e = 0; e < edges.length; e++) {
+    const edge = edges[e] as { t: number; up: boolean };
+    const start = Math.ceil(edge.t);
+    const stop = Math.min(n, Math.floor(edges[e + 1]?.t ?? n));
+    if (stop < start + 8) continue;
+    const target = edge.up ? L.top : L.base;
+    let settled = start;
+    for (let i = stop - 1; i >= start; i--) {
+      if (Math.abs((x[i] as number) - target) > tol) {
+        settled = i + 1;
+        break;
+      }
+    }
+    if (stop - settled < Math.max(2, Math.floor((stop - start) / 10))) continue;
+    if (kind === "settle") {
+      sum += (settled - edge.t) * dt;
+      count++;
+      continue;
+    }
+    const cr: number[] = [];
+    crossings(x.subarray(start, settled), settled - start, target, tol / 2, true, cr);
+    const cf: number[] = [];
+    crossings(x.subarray(start, settled), settled - start, target, tol / 2, false, cf);
+    const all = [...cr, ...cf].sort((a, b) => a - b);
+    if (all.length >= 2) {
+      const half = (((all[all.length - 1] as number) - (all[0] as number)) / (all.length - 1)) * dt;
+      if (half > 0) {
+        sum += 1 / (2 * half);
+        count++;
+      }
+    }
+  }
+  return count ? sum / count : null;
+}
+
+/** Single periods (seconds) between rising mid-level crossings. */
+export function periods(x: Float32Array, n: number, dt: number): number[] {
+  if (n < 4) return [];
+  const L = levels(x, n);
+  if (L.max - L.min < 0.04) return [];
+  crossings(x, n, L.mid, (L.max - L.min) * 0.05, true, rise);
+  const out: number[] = [];
+  for (let i = 1; i < rise.length; i++) out.push(((rise[i] as number) - (rise[i - 1] as number)) * dt);
+  return out;
 }
 
 // ---- tone analysis (THD, SNR, SINAD, ENOB) ----

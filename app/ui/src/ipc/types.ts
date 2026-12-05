@@ -51,7 +51,12 @@ export type MeasureKind =
   | "thd"
   | "snr"
   | "sinad"
-  | "enob";
+  | "enob"
+  // v3
+  | "settle"
+  | "ringfreq"
+  | "jitter"
+  | "jitterpp";
 
 export const MEASURE_KINDS: readonly MeasureKind[] = [
   "vpp",
@@ -78,6 +83,10 @@ export const MEASURE_KINDS: readonly MeasureKind[] = [
   "snr",
   "sinad",
   "enob",
+  "settle",
+  "ringfreq",
+  "jitter",
+  "jitterpp",
 ];
 
 export type MeasureUnit = "V" | "s" | "Hz" | "%" | "°" | "W" | "dB" | "bits";
@@ -198,7 +207,8 @@ export type MathOp =
   | "integrate"
   | "differentiate"
   | "lowpass"
-  | "highpass";
+  | "highpass"
+  | "formula";
 export type Theme = "dark" | "light";
 
 /** 0 CH1, 1 CH2, 2 MATH. */
@@ -315,6 +325,8 @@ export interface DecoderSettings {
 
 export interface AnalysisSettings {
   histogram: { enabled: boolean; source: MeasureChannel; bins: number };
+  /** Timing histogram of single periods (v3). */
+  jitter: { enabled: boolean; source: MeasureChannel; bins: number };
   eye: { enabled: boolean; source: ChannelIndex; bitRate: number | null };
   mask: { enabled: boolean; source: ChannelIndex; reference: 0 | 1 | 2 | 3; toleranceX: number; toleranceY: number; stopOnFail: boolean };
 }
@@ -339,6 +351,8 @@ export interface DisplaySettings {
 export interface MathSettings {
   enabled: boolean;
   op: MathOp;
+  /** Used when op is "formula" (v3), e.g. "(CH1-CH2)*10". */
+  formula: string;
   a: ChannelIndex;
   b: ChannelIndex;
   cutoffHz: number;
@@ -445,6 +459,8 @@ export const SectionKind = {
   Histogram: 6,
   Density: 7,
   ZoomTrace: 8,
+  // v3
+  PeriodHistogram: 9,
 } as const;
 export type SectionKindValue = (typeof SectionKind)[keyof typeof SectionKind];
 
