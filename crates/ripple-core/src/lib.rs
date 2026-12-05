@@ -5,7 +5,9 @@
 //! This crate must not depend on USB, UI or GPU crates (see
 //! `docs/ARCHITECTURE.md`).
 
+pub mod calibration;
 pub mod hw;
 pub mod units;
 
+pub use calibration::{Calibration, ChannelCalibration, GainCalibration, VoltLut};
 pub use hw::{CalOutput, ChannelCount, Coupling, DeviceConfig, Gain, SampleRate};
