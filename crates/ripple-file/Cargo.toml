@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 ripple-core = { path = "../ripple-core" }
+crc32fast = "=1.5.6"
 csv = "=1.4.0"
 hound = "=3.5.1"
 npyz = "=0.9.1"
