@@ -22,6 +22,8 @@ export class MeasureStrip {
   readonly el: HTMLElement;
   private cells: Cell[] = [];
   private empty: HTMLElement;
+  private row: HTMLElement;
+  private fitKey = "";
 
   constructor(private app: App) {
     this.empty = h(
@@ -47,11 +49,35 @@ export class MeasureStrip {
       row.append(el);
       this.cells.push({ el, name, ch, value, stats, mean, min, max, std });
     }
+    this.row = row;
     this.el = h("footer", { class: "measstrip", "aria-label": "Measurements" }, row, this.empty);
     app.on((c) => {
       if (c === "status" || c === "settings") this.update();
     });
+    new ResizeObserver(() => this.fit(true)).observe(this.el);
     this.update();
+  }
+
+  /**
+   * Values and statistics must never be cut. One column per slot; when
+   * something does not fit, stack the statistics in one column, then drop the
+   * value font one step, then wrap onto two rows. Re-checked only when the
+   * strip resizes or a text's length changes.
+   */
+  private fit(force = false): void {
+    const shown = this.cells.filter((c) => !c.el.hidden);
+    const key = shown.map((c) => `${c.value.textContent?.length ?? 0}:${c.stats.hidden ? "" : c.stats.textContent?.length}`).join(",");
+    if (!force && key === this.fitKey) return;
+    if (!this.el.clientWidth) return;
+    this.fitKey = key;
+    const cut = (e: Element) => e.scrollWidth > e.clientWidth + 0.5;
+    const statsCut = () => shown.some((c) => !c.stats.hidden && [...c.stats.children].some(cut));
+    const valueCut = () => shown.some((c) => cut(c.value));
+    const stages = ["ms-stack", "ms-tight", "ms-wrap"] as const;
+    for (const s of stages) toggleClass(this.el, s, false);
+    if (statsCut()) toggleClass(this.el, "ms-stack", true);
+    if (valueCut()) toggleClass(this.el, "ms-tight", true);
+    if (valueCut() || statsCut()) toggleClass(this.el, "ms-wrap", true);
   }
 
   private openMeasure(): void {
@@ -67,6 +93,7 @@ export class MeasureStrip {
     const slots = s.measurements;
     const showStats = s.measureStats;
     this.empty.hidden = slots.length > 0;
+    this.row.style.setProperty("--n", String(Math.max(1, Math.min(8, slots.length))));
     toggleClass(this.el, "with-stats", showStats && slots.length > 0);
     this.cells.forEach((c, i) => {
       const slot = slots[i];
@@ -94,5 +121,6 @@ export class MeasureStrip {
         setText(c.std, st ? formatSI(st.std, unit === "%" || unit === "°" ? unit : unit, { sig: 3 }) : "—");
       }
     });
+    this.fit();
   }
 }

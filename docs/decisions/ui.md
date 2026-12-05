@@ -38,16 +38,28 @@ Ref grey) and for run state.
   running, blue when paused, amber when waiting or armed, red when stopped),
   the transport buttons (Run/Stop, Single, Pause, Auto-set), rate, record
   length, trigger, the history position, non-blocking badges, a FILE chip,
-  the source and firmware, and tool buttons.
+  the source and firmware, and tool buttons. Nothing in it shrinks or is cut:
+  when the bar is too narrow it drops content by priority (Rate/Record
+  labels, then the badges collapse into one chip with a count and the worst
+  severity colour that opens a popover, then the Trigger label and source
+  name, then the Rate/Record values, then the brand name). The run state,
+  transport buttons and trigger readout always stay.
 - Centre: the canvas. The scale readouts are drawn on the canvas as chips
   along the bottom gutter (V/div per channel with DC/AC, ×10, inv,
-  "dig zoom" and "clip" tags; time/div; delay; trigger). Ground markers sit
+  "zoom ×N" and "clip" tags; time/div; delay; trigger). Digital zoom is
+  worded from `Status.hardwareGain` and the V/div, e.g. "CH1 digital zoom
+  ×2.5: hardware range ±5.12 V", whatever text the backend sends. Ground markers sit
   in the left gutter, the trigger level marker in the right gutter and the
   trigger-position marker along the top. Off-screen markers turn into arrows.
 - Right: a collapsible 300 px panel: Channels (one card per channel with a
   colour key), Timebase, Trigger, Measure, Display, Math, References.
 - Bottom: the measurement strip. Up to 8 cells, each with a channel key and a
-  large tabular value, plus optional μ/min/max/σ.
+  large tabular value, plus optional μ/min/max/σ. One column per active
+  slot. Values are never cut: the statistics stack, then the value font drops
+  one step, then the cells wrap onto two rows.
+- Defaults start on native hardware ranges (CH1 1 V/div at +2 V, CH2 1 V/div
+  at −2 V), so the first screen has no digital zoom. In Tauri mode
+  `get_settings` is authoritative.
 - Dark theme by default; the light theme is print-friendly (white screen,
   darker channel colours, no glow). Theme and the panel/section open state
   are the only things kept in `localStorage`.
@@ -178,8 +190,7 @@ date/time, and the file name when replaying. Either theme can be chosen
 
 1. **Invert.** The UI assumes the engine applies `invert` (like the probe
    factor) to every section it sends: traces, samples, XY, measurements.
-   *Add to IPC.md:* "Section values already include probe factor and
-   inversion."
+   *Now in IPC.md* (frame section notes).
 2. **Reference scaling.** `set_reference` copies a channel, but nothing
    reports what a slot holds or at what scale it should be drawn. The UI
    remembers the source channel's V/div and offset at copy time (in memory
@@ -190,13 +201,13 @@ date/time, and the file name when replaying. Either theme can be chosen
    channels are.
 3. **Roll frames.** The UI assumes that with `ROLL` set, column 0 is the
    oldest data and the last column is "now". The UI then ignores
-   `delay`/`position` for horizontal placement. *Add that sentence to the
-   frame section.*
+   `delay`/`position` for horizontal placement. *Now in IPC.md* (frame
+   section notes).
 4. **Probe change.** Toggling ×1/×10 in the UI multiplies V/div and offset by
    the same factor, so the picture stays put. The engine should not rescale
    them a second time.
 5. **`save_screenshot` with `copy: true`** is assumed to return the literal
-   string `"clipboard"`, as the table implies.
+   string `"clipboard"`. *Now in IPC.md* (commands table).
 6. **Spectrum span.** The UI draws bins from `f0` up to `f0 + df * bins` across
    the full pane width. It has no zoom or centre-frequency setting; if one is
    wanted, add `display.fft.{start,stop}` to `Settings`.

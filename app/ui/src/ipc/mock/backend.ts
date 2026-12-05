@@ -3,7 +3,7 @@
 // UI can be developed and demoed without the backend.
 
 import type { Backend } from "../backend";
-import { cloneSettings, defaultSettings, MAX_RATE_1CH, MAX_RATE_2CH, MEASURE_INFO, MEMORY_DEPTHS, pickGain, SAMPLE_RATES } from "../defaults";
+import { cloneSettings, defaultSettings, MAX_RATE_1CH, MAX_RATE_2CH, MEASURE_INFO, MEMORY_DEPTHS, pickGain, SAMPLE_RATES, zoomWording } from "../defaults";
 import { FrameWriter } from "../frame";
 import {
   Chan,
@@ -534,8 +534,8 @@ export class MockBackend implements Backend {
     } else {
       if (clipping[0]) messages.push({ level: "error", code: "clip-ch1", text: "CH1 clipping: the signal exceeds the hardware range" });
       if (clipping[1]) messages.push({ level: "error", code: "clip-ch2", text: "CH2 clipping: the signal exceeds the hardware range" });
-      if (zoom[0] && s.channels[0].enabled) messages.push({ level: "info", code: "zoom-ch1", text: `CH1 digital zoom (hardware gain ×${g[0].gain})` });
-      if (zoom[1] && s.channels[1].enabled) messages.push({ level: "info", code: "zoom-ch2", text: `CH2 digital zoom (hardware gain ×${g[1].gain})` });
+      if (zoom[0] && s.channels[0].enabled) messages.push({ level: "info", code: "zoom-ch1", text: zoomWording(0, g[0].gain, s.channels[0].voltsPerDiv, s.channels[0].probe).long });
+      if (zoom[1] && s.channels[1].enabled) messages.push({ level: "info", code: "zoom-ch2", text: zoomWording(1, g[1].gain, s.channels[1].voltsPerDiv, s.channels[1].probe).long });
       if (this.file) messages.push({ level: "info", code: "file-replay", text: `Replaying ${this.file.info.name}` });
       const req = s.acquisition.sampleRate;
       if (req !== null && s.channels[1].enabled && req > MAX_RATE_2CH) messages.push({ level: "warn", code: "rate-limited", text: "Two-channel rate cap: 15 MS/s" });
@@ -620,8 +620,8 @@ export class MockBackend implements Backend {
 
   async autoset(): Promise<Settings> {
     const s = cloneSettings(this.settings);
-    s.channels[0] = { ...s.channels[0], enabled: true, voltsPerDiv: 0.5, offset: 1.0, coupling: "dc" };
-    s.channels[1] = { ...s.channels[1], enabled: true, voltsPerDiv: 0.5, offset: -1.8, coupling: "dc" };
+    s.channels[0] = { ...s.channels[0], enabled: true, voltsPerDiv: 1, offset: 2, coupling: "dc" };
+    s.channels[1] = { ...s.channels[1], enabled: true, voltsPerDiv: 1, offset: -2, coupling: "dc" };
     s.timebase = { secPerDiv: 200e-6, delay: 0 };
     s.trigger = { ...s.trigger, mode: "auto", source: 0, edge: "rising", level: 0, position: 0.5 };
     await sleep(120);

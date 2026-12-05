@@ -1,5 +1,6 @@
 // Top status bar: run state, transport buttons, acquisition facts, badges, source.
 
+import { zoomWording } from "../ipc/defaults";
 import type { Badge, RunState } from "../ipc/types";
 import type { App } from "../state/app";
 import { formatPoints, formatRate, formatSI } from "../util/si";
@@ -45,7 +46,13 @@ export class StatusBar {
   private sourceDot: HTMLElement;
   private sourceText: HTMLElement;
   private fileChip: HTMLElement;
+  private badgeChip: HTMLButtonElement;
+  private badgeCount: HTMLElement;
+  private pop: HTMLElement | null = null;
+  private current: Badge[] = [];
   private badgeKey = "";
+  private fitKey = "";
+  private fitLevel = 0;
 
   constructor(
     private app: App,
@@ -68,18 +75,25 @@ export class StatusBar {
     const single = h("button", { class: "sb-btn sb-text", type: "button", title: "Single acquisition", onclick: run("single") }, "Single");
     const auto = h("button", { class: "sb-btn sb-text", type: "button", title: "Auto-set (A)", onclick: run("autoset") }, "Auto-set");
 
-    const fact = (label: string) => {
+    const fact = (label: string, cls: string) => {
       const v = h("span", { class: "sb-v" }, "—");
-      return [h("div", { class: "sb-fact" }, h("span", { class: "sb-k" }, label), v), v] as const;
+      return [h("div", { class: `sb-fact ${cls}` }, h("span", { class: "sb-k" }, label), v), v] as const;
     };
-    const [rateEl, rate] = fact("Rate");
-    const [recEl, record] = fact("Record");
-    const [trigEl, trig] = fact("Trigger");
+    const [rateEl, rate] = fact("Rate", "sb-low");
+    const [recEl, record] = fact("Record", "sb-low");
+    const [trigEl, trig] = fact("Trigger", "sb-trig");
     this.rate = rate;
     this.record = record;
     this.trig = trig;
     this.history = h("div", { class: "sb-history", hidden: true }, icon(ICONS.history, 14), h("span", { class: "sb-v" }));
     this.badges = h("div", { class: "sb-badges", "aria-live": "polite" });
+    this.badgeCount = h("span", { class: "sb-chip-n" });
+    this.badgeChip = h(
+      "button",
+      { class: "sb-chip", type: "button", hidden: true, "aria-haspopup": "true", "aria-expanded": "false", onclick: () => this.togglePop() },
+      h("span", { class: "sb-chip-dot" }),
+      this.badgeCount,
+    );
     this.fileChip = h("div", { class: "sb-file", hidden: true, title: "Replaying a saved capture, not live data" }, icon(ICONS.file, 13), h("span", {}, "File"));
     this.sourceDot = h("span", { class: "sb-dot" });
     this.sourceText = h("span", { class: "sb-source-text" });
@@ -93,6 +107,7 @@ export class StatusBar {
       h("div", { class: "sb-transport" }, this.runBtn, single, this.pauseBtn, auto),
       h("div", { class: "sb-facts" }, rateEl, recEl, trigEl, this.history),
       this.badges,
+      this.badgeChip,
       h("div", { class: "sb-spacer" }),
       this.fileChip,
       this.source,
@@ -109,7 +124,109 @@ export class StatusBar {
     app.on((c) => {
       if (c === "status" || c === "settings") this.update();
     });
+    new ResizeObserver(() => this.fit(true)).observe(this.el);
     this.update();
+  }
+
+  /**
+   * Drop lower-priority content until the bar fits, one level at a time:
+   * 1 Rate/Record labels, 2 badges collapse into a chip, 3 Trigger label and
+   * source name, 4 Rate/Record values, 5 brand name and palette hint.
+   * The run state, transport buttons and trigger readout are never hidden.
+   */
+  private fit(force = false): void {
+    const key = [...this.el.querySelectorAll(".sb-v, .sb-source-text, .sb-state-text")].map((e) => e.textContent).join("|") + this.badgeKey;
+    if (!force && key === this.fitKey) return;
+    const el = this.el;
+    if (!el.clientWidth) return;
+    this.fitKey = key;
+    const MAX = 5;
+    let level = 0;
+    const apply = (n: number) => {
+      for (let i = 1; i <= MAX; i++) toggleClass(el, `fit-${i}`, i <= n);
+    };
+    apply(0);
+    while (level < MAX && el.scrollWidth > el.clientWidth + 1) apply(++level);
+    if (level !== this.fitLevel) {
+      this.fitLevel = level;
+      this.syncChip();
+    }
+  }
+
+  private collapsed(): boolean {
+    return this.fitLevel >= 2 && this.current.length > 0;
+  }
+
+  private syncChip(): void {
+    const all = this.current;
+    this.badgeChip.hidden = !(this.fitLevel >= 2 && all.length > 0);
+    if (!all.length) this.closePop();
+    const worst = all.some((b) => b.level === "error") ? "error" : all.some((b) => b.level === "warn") ? "warn" : "info";
+    setAttr(this.badgeChip, "data-level", worst);
+    setText(this.badgeCount, String(all.length));
+    const summary = all.map((b) => b.text).join("\n");
+    this.badgeChip.title = summary;
+    setAttr(this.badgeChip, "aria-label", `${all.length} notice${all.length === 1 ? "" : "s"}: ${summary}`);
+    if (this.pop && !this.collapsed()) this.closePop();
+    else if (this.pop) this.fillPop();
+  }
+
+  private togglePop(): void {
+    if (this.pop) this.closePop();
+    else this.openPop();
+  }
+
+  private openPop(): void {
+    const pop = h("div", { class: "sb-pop", role: "dialog", "aria-label": "Notices" });
+    this.pop = pop;
+    this.fillPop();
+    document.body.append(pop);
+    const r = this.badgeChip.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${r.bottom + 6}px`;
+    setAttr(this.badgeChip, "aria-expanded", "true");
+    setTimeout(() => {
+      document.addEventListener("pointerdown", this.onOutside, true);
+      document.addEventListener("keydown", this.onKey, true);
+    });
+  }
+
+  private fillPop(): void {
+    if (!this.pop) return;
+    this.pop.replaceChildren(
+      ...this.current.map((b) => h("div", { class: `sb-pop-item badge-${b.level}` }, h("span", { class: "sb-pop-dot" }), h("span", {}, b.text))),
+    );
+  }
+
+  private closePop(): void {
+    if (!this.pop) return;
+    this.pop.remove();
+    this.pop = null;
+    setAttr(this.badgeChip, "aria-expanded", "false");
+    document.removeEventListener("pointerdown", this.onOutside, true);
+    document.removeEventListener("keydown", this.onKey, true);
+  }
+
+  private onOutside = (e: PointerEvent) => {
+    const t = e.target as Node;
+    if (this.pop?.contains(t) || this.badgeChip.contains(t)) return;
+    this.closePop();
+  };
+
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    this.closePop();
+    this.badgeChip.focus();
+  };
+
+  /** Zoom badges get their wording from hardwareGain and V/div, whatever the backend wrote. */
+  private describe(b: Badge): Badge {
+    if (b.code !== "zoom-ch1" && b.code !== "zoom-ch2") return b;
+    const ch = b.code === "zoom-ch1" ? 0 : 1;
+    const c = this.app.settings.channels[ch];
+    return { ...b, text: zoomWording(ch, this.app.status.hardwareGain[ch], c.voltsPerDiv, c.probe).long };
   }
 
   private update(): void {
@@ -139,11 +256,13 @@ export class StatusBar {
     const extra: Badge[] = [];
     if (st.perf.lostBlocks > 0 && !st.messages.some((m) => m.code === "lost-samples"))
       extra.push({ level: "error", code: "lost-samples", text: `${st.perf.lostBlocks} blocks lost` });
-    const all = [...st.messages.filter((m) => m.code !== "file-replay"), ...extra];
+    const all = [...st.messages.filter((m) => m.code !== "file-replay"), ...extra].map((b) => this.describe(b));
     const key = all.map((b) => `${b.level}:${b.code}:${b.text}`).join("|");
     if (key !== this.badgeKey) {
       this.badgeKey = key;
+      this.current = all;
       this.badges.replaceChildren(...all.map((b) => h("span", { class: `badge badge-${b.level}`, title: b.text }, badgeLabel(b))));
+      this.syncChip();
     }
 
     const src = st.source;
@@ -157,6 +276,7 @@ export class StatusBar {
     if (!src.connected && src.kind !== "file") parts.push("not connected");
     setText(this.sourceText, parts.join(" · "));
     this.source.title = [src.name, src.serial && `Serial ${src.serial}`, src.firmware && `Firmware ${src.firmware}`, st.calibrated ? "Calibrated" : "Not calibrated"].filter(Boolean).join("\n");
+    this.fit();
   }
 }
 
@@ -167,9 +287,8 @@ function badgeLabel(b: Badge): string {
     case "clip-ch2":
       return "CH2 clipping";
     case "zoom-ch1":
-      return "CH1 digital zoom";
     case "zoom-ch2":
-      return "CH2 digital zoom";
+      return b.text.split(":")[0] ?? b.text;
     case "lost-samples":
       return "Lost samples";
     case "disconnected":
