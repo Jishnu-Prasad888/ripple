@@ -39,8 +39,12 @@ export function ch2Clean(t: number, hz: number, comp = 0): number {
 }
 export const CH2_DC = 1.0;
 
-/** The PRBS rate the mock uses for the eye diagram (its "recovered" clock). */
-export const EYE_BIT_RATE = 50e3;
+/**
+ * The PRBS rate the mock uses for the eye diagram (its "recovered" clock).
+ * Slightly off a round number so the bit clock is not locked to the sample
+ * clock and successive records fill every column of the eye.
+ */
+export const EYE_BIT_RATE = 49_993;
 
 /** murmur3 finaliser on (index, channel) -> uint32. */
 function hash(i: number, ch: number): number {

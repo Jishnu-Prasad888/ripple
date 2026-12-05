@@ -110,7 +110,7 @@ describe("mock v2 frames", () => {
       s.analysis.eye.source = 1;
     });
     const d = densityView(last, findSection(last, SectionKind.Density, 1)!)!;
-    expect(d.w).toBe(200);
+    expect(d.w).toBe(400);
     expect(d.h).toBe(256);
     expect(d.t0 / status.eye!.ui).toBeCloseTo(-1, 6);
     expect((d.dt * d.w) / status.eye!.ui).toBeCloseTo(2, 6);

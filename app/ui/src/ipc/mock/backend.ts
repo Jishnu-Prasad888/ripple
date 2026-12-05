@@ -146,9 +146,6 @@ export function normaliseSettings(input: Settings): Settings {
   return s;
 }
 
-/** Eye density width (columns over 2 UI): independent of the screen so sparse folds still fill. */
-const EYE_COLS = 200;
-
 export class MockBackend implements Backend {
   readonly kind = "mock" as const;
 
@@ -515,7 +512,7 @@ export class MockBackend implements Backend {
       const vpd = s.channels[src].voltsPerDiv;
       const v0 = -4 * vpd - s.channels[src].offset;
       const dv = (8 * vpd) / this.eye.h;
-      this.eye.reset(EYE_COLS, JSON.stringify([a.eye, s.channels[src], s.timebase]));
+      this.eye.reset(cols, JSON.stringify([a.eye, s.channels[src], s.timebase]));
       if (fresh || !this.eyeFilled) {
         this.eyeFilled = true;
         const n = Math.min(Math.round((rec.tEnd - rec.tBegin) * rec.rate), 40000);
