@@ -1,6 +1,6 @@
 [package]
 name = "ripple-dsp"
-description = "Measurements, FFT, filters, math channels and decoders"
+description = "Decimation, measurements, FFT, filters, math channels and auto-set"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,3 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ripple-core = { path = "../ripple-core" }
+serde = { version = "=1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+proptest = "=1.12.0"

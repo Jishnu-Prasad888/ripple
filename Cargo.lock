@@ -312,6 +312,11 @@ dependencies = [
 [[package]]
 name = "ripple-dsp"
 version = "0.0.1"
+dependencies = [
+ "proptest",
+ "ripple-core",
+ "serde",
+]
 
 [[package]]
 name = "ripple-engine"

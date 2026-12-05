@@ -1,3 +1,9 @@
-//! Measurements, FFT, filters, math channels, high-resolution mode, interpolation and decoders. Must not depend on USB, Slint or wgpu.
+//! Signal processing for Ripple: min/max decimation and interpolation to
+//! screen width, measurements, FFT, math channels, filters, acquisition-mode
+//! helpers (averaging, high resolution, peak detect), auto-set and XY.
 //!
-//! Placeholder (M0). See `docs/ARCHITECTURE.md`.
+//! Pure math: depends only on `ripple-core` and numeric crates, never on
+//! USB, UI or GPU crates. Hot-path functions take caller-owned output
+//! buffers or reusable state structs and do not allocate per call.
+
+pub mod decimate;
