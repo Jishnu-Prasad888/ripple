@@ -11,6 +11,7 @@ pub mod decimate;
 pub mod fft;
 pub mod math;
 pub mod measure;
+pub mod xy;
 
 /// Synthetic signals for tests, optionally quantised through the 8-bit ADC.
 #[cfg(test)]
