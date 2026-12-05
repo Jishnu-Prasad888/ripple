@@ -54,8 +54,13 @@ Then `section_count` sections, each: `kind` u8, `channel` u8, `flags` u16,
 | 2 | Spectrum | `[f0_hz, df_hz, m0, m1, …]`; flag bit0 = values are dBV, else V RMS |
 | 3 | Xy | `[x0, y0, x1, y1, …]` volts (CH1 = x, CH2 = y) |
 | 4 | Samples | `[t0, v0, t1, v1, …]`: real sample points (seconds from trigger, volts), sent only when fewer samples than columns are visible; for the "dots" display and for showing where real samples are |
+| 5 | Annotations | decoder output for lane `channel`: tuples `[t0, t1, code, value]` (seconds from trigger, see v2) |
+| 6 | Histogram | `[v0, dv, n0, n1, …]`: bin `i` counts samples in `[v0 + i·dv, v0 + (i+1)·dv)` |
+| 7 | Density | eye diagram: `[w, h, t0, dt, v0, dv, c0, c1, …]`, `w·h` counts, row-major, row 0 = lowest voltage |
+| 8 | ZoomTrace | zoom window trace: `[t_start, t_step, min[columns], max[columns]]` |
 
-Channels: 0 = CH1, 1 = CH2, 2 = MATH, 3 + n = reference n.
+Channels: 0 = CH1, 1 = CH2, 2 = MATH, 3 + n = reference n (n < 4),
+10 = MASK (a Trace whose min/max are the mask's lower/upper envelope).
 
 Notes:
 
@@ -218,3 +223,143 @@ screenshot · `Ctrl+S` save capture · `Ctrl+O` open capture · `A` auto-set ·
 `1`/`2` toggle CH1/CH2 · `M` math · `F` FFT · `X` XY · `C` cursors ·
 `T` trigger mode · `←`/`→` history (paused) or nudge delay · `↑`/`↓` V/div of
 selected channel · `Ctrl+K` command palette · `?` shortcut help.
+
+## v2 additions (M7–M11)
+
+Every new field has a default (`#[serde(default)]`), so settings files from
+v1 load unchanged. New measurement units: `"dB"` and `"bits"`.
+
+### Settings
+
+```ts
+interface Settings {
+  // … all v1 fields, plus:
+  trigger: TriggerSettings;             // extended below
+  decoders: [DecoderSettings, DecoderSettings];   // two lanes
+  analysis: AnalysisSettings;
+  display: { /* v1 fields */ zoom: { enabled: boolean; center: number; factor: number } };
+  acquisition: { /* v1 fields */ mode: "normal" | "average" | "hires" | "peak" | "ets"; etsFactor: number };
+}
+
+interface TriggerSettings {
+  // v1: mode, edge, level, hysteresis, position
+  type: "edge" | "pulse" | "runt" | "timeout" | "slope" | "decode";   // default "edge"
+  source: 0 | 1 | 2;                    // 2 = MATH (new)
+  reject: "none" | "hf" | "lf";         // 50 kHz low-/high-pass on the trigger path only
+  pulse:   { polarity: "positive" | "negative"; condition: "lt" | "gt" | "within" | "outside"; t1: number; t2: number };
+  runt:    { polarity: "positive" | "negative"; low: number; high: number };
+  timeout: { polarity: "high" | "low"; time: number };
+  slope:   { edge: "rising" | "falling"; low: number; high: number; condition: "lt" | "gt"; time: number };
+  decode:  { lane: 0 | 1; match: "any" | "value" | "error"; value: number };
+}
+```
+
+Trigger types (times in seconds, levels in volts at the probe tip; every
+crossing uses `level` and `hysteresis` unless the type has its own
+thresholds). The **trigger point**, the moment placed at `position`, is:
+
+| Type | Fires when | Trigger point |
+| --- | --- | --- |
+| `pulse` | a positive (rise→fall) or negative (fall→rise) pulse's width w meets the condition: `lt` w < t1, `gt` w > t1, `within` t1 ≤ w ≤ t2, `outside` w < t1 or w > t2 | the pulse's ending edge |
+| `runt` | positive: crosses `low` upwards, then back below `low` without reaching `high` (negative: mirror) | the return crossing of `low` (`high` for negative) |
+| `timeout` | the signal stays above (`high`) or below (`low`) `level` for longer than `time` | crossing + `time` |
+| `slope` | the transition between `low` and `high` in direction `edge` takes less (`lt`) or more (`gt`) than `time` | the crossing of the second threshold |
+| `decode` | decoder `lane` emits an item: any item, a data item equal to `value`, or an error | the item's start `t0` |
+
+```ts
+interface DecoderSettings {
+  enabled: boolean;
+  kind: "uart" | "i2c" | "spi";
+  threshold: [number | null, number | null];   // volts per channel; null = auto (midway between levels)
+  format: "hex" | "dec" | "ascii" | "bin";     // frontend only
+  uart: { channel: 0 | 1; baud: number; dataBits: 5 | 6 | 7 | 8 | 9; parity: "none" | "even" | "odd";
+          stopBits: 1 | 1.5 | 2; idleLow: boolean };
+  i2c:  { scl: 0 | 1; sda: 0 | 1 };
+  spi:  { clk: 0 | 1; data: 0 | 1; cpol: 0 | 1; cpha: 0 | 1; bits: number; msbFirst: boolean; gap: number };
+}
+```
+
+The 6022BE has two channels, so SPI decodes clock plus one data line and
+has no chip select: a word starts at the first clock edge after an idle
+gap of at least `gap` seconds (default 10 µs).
+
+**Annotation codes** (section 5, `[t0, t1, code, value]`):
+
+| Decoder | code: meaning (value) |
+| --- | --- |
+| UART | 0 data (byte), 1 framing error (byte as read), 2 parity error (byte), 3 break |
+| I²C | 10 start, 11 repeated start, 12 stop, 13 address (`addr7 << 1 \| rw`), 14 data (byte), 15 ACK, 16 NACK |
+| SPI | 20 data (word), 21 incomplete word (bits read so far) |
+
+Codes 1, 2, 3, 16 and 21 count as errors for `decode` triggers.
+
+```ts
+interface AnalysisSettings {
+  histogram: { enabled: boolean; source: 0 | 1 | 2; bins: number };              // 16..1024
+  eye:       { enabled: boolean; source: 0 | 1; bitRate: number | null };        // null = auto
+  mask:      { enabled: boolean; source: 0 | 1; reference: 0 | 1 | 2 | 3;
+               toleranceX: number; toleranceY: number; stopOnFail: boolean };   // divisions
+}
+```
+
+- **Zoom window:** `center` is seconds from the trigger, `factor` 2–1000.
+  The engine adds one `ZoomTrace` section per visible channel (and math)
+  spanning `10·secPerDiv/factor` around `center`, at the same `columns`.
+- **Histogram:** voltage histogram of the visible part of the record,
+  spanning ±4 div of the source's scale, sent as section 6 at the measure
+  rate (10 Hz).
+- **Eye:** accumulates each record folded on the recovered bit clock into
+  a 2-unit-interval-wide density (section 7, w = `columns`, h = 256,
+  t0 = −1 UI). Reset when settings change; decays like persistence.
+- **Mask:** the envelope is the reference trace ± `toleranceY` divisions,
+  widened by ± `toleranceX` divisions, sent as a Trace on channel 10.
+  `stopOnFail` stops acquisition on the first failing record.
+- **ETS** (`acquisition.mode = "ets"`): for repetitive signals only;
+  records are interleaved by their sub-sample trigger phase to an
+  effective rate of `sampleRate × etsFactor` (2–64, default 10), reported
+  as the frame header's sample rate. Needs a stable edge trigger.
+
+New measurement kinds: `power` (W, `mean(v1 · v2)` with CH2 read as a
+current at 1 V/A; channel ignored), `overshoot` and `preshoot` (%),
+`thd` (%), `snr` and `sinad` (dB), `enob` (bits).
+
+### Status additions
+
+```ts
+interface Status {
+  // … v1 fields, plus:
+  mask: { tested: number; failed: number } | null;          // while mask testing
+  eye: { bitRate: number; ui: number } | null;              // recovered clock
+  logger: { path: string; bytes: number; samples: number; seconds: number } | null;
+  bode: { running: boolean; progress: number; points: BodePoint[]; error: string | null } | null;
+}
+interface BodePoint { freq: number; gainDb: number; phaseDeg: number }
+```
+
+New badge codes: `ets`, `mask-fail`, `logger`, `decode-error`.
+
+### Commands
+
+| Command | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `save_svg` | `{ svg: string, path: string \| null }` | `string` | null = `~/Pictures/Ripple/ripple_<timestamp>.svg` |
+| `list_setups` | — | `{ name: string; modified: string }[]` | `~/.config/ripple/setups/*.toml`, newest first |
+| `save_setup` | `{ name: string }` | `void` | Current settings, without `display.columns` and `theme` |
+| `load_setup` | `{ name: string }` | `Settings` | Normalised and applied |
+| `delete_setup` | `{ name: string }` | `void` | |
+| `logger_start` | `{ path: string \| null, maxBytes: number \| null }` | `string` | Records the full-rate raw stream to a chunked `.ripple`; null path = captures directory `ripple_log_<timestamp>.ripple` |
+| `logger_stop` | — | `void` | Also stops on `maxBytes`, on disconnect, or when the disk is full |
+| `list_audio_outputs` | — | `string[]` | Sound-card outputs for the Bode plot; the first is the default |
+| `bode_start` | `{ startHz, stopHz, points, amplitude, device: string \| null }` | `void` | amplitude 0–1 of the sound card's full scale; progress in `Status.bode` |
+| `bode_stop` | — | `void` | |
+
+`CaptureInfo` gains `thumbnail: { min: number[]; max: number[] }[]`: one
+entry per channel in the file, 160 columns of raw ADC codes (0–255, 128 =
+0 V), stored in the file's metadata at save time.
+
+The Bode plot wires the sound card's output to the device under test's
+input **and** CH1, and the device's output to CH2. Gain is
+`20·log10(A2/A1)`, phase is CH2 relative to CH1, measured by a single-tone
+fit at each frequency, so the sound card's own level and latency cancel.
+Frequencies are log-spaced; the useful range is about 20 Hz to 0.4 × the
+sound card's sample rate.
