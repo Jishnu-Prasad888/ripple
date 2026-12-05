@@ -11,3 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ripple-core = { path = "../ripple-core" }
+ripple-file = { path = "../ripple-file" }
+crossbeam-channel = "=0.5.17"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
