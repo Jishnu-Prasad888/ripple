@@ -24,6 +24,8 @@ import {
   type CaptureInfo,
   type ChannelIndex,
   type ChannelSettings,
+  type CurveStatus,
+  type DemoPart,
   type ExportFormat,
   type MeasureChannel,
   type MeasurementValue,
@@ -37,6 +39,7 @@ import {
   type Status,
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
+import { solveCurve, type MockDrive } from "./curve";
 import { decoderName } from "../../state/describe";
 import { Formula, mathUses } from "../../state/formula";
 import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
@@ -180,6 +183,8 @@ export class MockBackend implements Backend {
     lastError: null,
   };
   private actionAt = -Infinity;
+  private demoPart: DemoPart | null = null;
+  private curvePp = { v: 0, i: 0 };
 
   private state: RunState = "running";
   private rec: Rec | null = null;
@@ -501,13 +506,18 @@ export class MockBackend implements Backend {
 
     this.fillMeasurementBuffers(rec, left, span);
 
-    if (s.display.xy) {
+    const curve = s.analysis.curve.enabled;
+    if (curve) this.curveRanges();
+    if (s.display.xy || curve) {
       const n = Math.min(this.measN, this.xy.length / 2);
       const stride = this.measN / n;
       for (let i = 0; i < n; i++) {
         const k = Math.floor(i * stride);
-        this.xy[2 * i] = this.meas[0][k] as number;
-        this.xy[2 * i + 1] = this.meas[1][k] as number;
+        const a = this.meas[0][k] as number;
+        const b = this.meas[1][k] as number;
+        this.xy[2 * i] = a;
+        // The component tester plots the series resistor's volts.
+        this.xy[2 * i + 1] = curve ? b - a : b;
       }
       w.section(SectionKind.Xy, 0, 0, [this.xy.subarray(0, 2 * n)]);
     }
@@ -888,6 +898,7 @@ export class MockBackend implements Backend {
       messages,
       mask: this.maskActive ? { ...this.maskCount } : null,
       eye: this.eyeStatus,
+      curve: s.analysis.curve.enabled ? this.curveStatus(s.analysis.curve.ohms) : null,
       logger: lg ? { path: lg.path, bytes: lg.bytes, samples: lg.samples, seconds: lg.seconds } : null,
       bode: this.bode ? { running: this.bode.running, progress: this.bode.progress, points: [...this.bode.points], error: this.bode.error } : null,
     };
@@ -954,6 +965,8 @@ export class MockBackend implements Backend {
   async applySettings(settings: Settings): Promise<Settings> {
     this.settings = normaliseSettings(settings);
     this.model.configure(this.settings);
+    // A demo part follows the tester's drive and resistor.
+    if (this.demoPart) this.model.curve = solveCurve(this.demoDrive(), this.settings.analysis.curve.ohms, this.demoPart);
     const mk = JSON.stringify([this.settings.analysis.mask, this.settings.channels, this.settings.timebase]);
     if (mk !== this.maskKey) {
       // The engine restarts the count when the test changes.
@@ -1269,6 +1282,49 @@ export class MockBackend implements Backend {
   }
 
   // ---- v2 commands ----
+
+  /** Peak-to-peak volts across the part and across the resistor, on screen. */
+  private curveRanges(): void {
+    let vLo = Infinity;
+    let vHi = -Infinity;
+    let rLo = Infinity;
+    let rHi = -Infinity;
+    for (let k = 0; k < this.measN; k++) {
+      const a = this.meas[0][k] as number;
+      const r = (this.meas[1][k] as number) - a;
+      vLo = Math.min(vLo, a);
+      vHi = Math.max(vHi, a);
+      rLo = Math.min(rLo, r);
+      rHi = Math.max(rHi, r);
+    }
+    this.curvePp = { v: this.measN ? vHi - vLo : 0, i: this.measN ? rHi - rLo : 0 };
+  }
+
+  /** The demo reports the part it placed; with the default signals it cannot tell. */
+  private curveStatus(ohms: number): CurveStatus {
+    const known = this.demoPart && this.model.curve ? this.model.curve.status : { part: "unknown" as const, value: null, at: null };
+    return { ...known, vPp: this.curvePp.v, iPp: this.curvePp.i / Math.max(1, ohms) };
+  }
+
+  private demoDrive(): MockDrive {
+    const s = this.settings;
+    const c = s.analysis.curve;
+    return c.drive === "calibration" ? { kind: "square", hz: s.calOutputHz } : { kind: "sine", hz: c.toneHz, peak: 2 };
+  }
+
+  async curveTone(): Promise<void> {
+    // The demo has no sound card to drive; its demo parts play a sine instead.
+  }
+
+  async curveDemo(part: DemoPart | null): Promise<string> {
+    this.demoPart = part;
+    if (!part) {
+      this.model.curve = null;
+      return "demo signals";
+    }
+    this.model.curve = solveCurve(this.demoDrive(), this.settings.analysis.curve.ohms, part);
+    return this.model.curve.name;
+  }
 
   /** The demo runs trigger actions, but only beeps: nothing is saved or run. */
   private triggerAction(now: number): void {

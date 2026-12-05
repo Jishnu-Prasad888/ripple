@@ -11,6 +11,7 @@ import type {
   CalibrationStep,
   CaptureInfo,
   ChannelIndex,
+  DemoPart,
   ExportFormat,
   MeasureChannel,
   RemoteConfig,
@@ -112,6 +113,12 @@ export class TauriBackend implements Backend {
   }
   setActions(actions: ActionsConfig): Promise<AutomationState> {
     return invoke<AutomationState>("set_actions", { actions });
+  }
+  curveTone(on: boolean, freq: number, level: number, device: string | null): Promise<void> {
+    return invoke("curve_tone", { on, freq, level, device });
+  }
+  curveDemo(part: DemoPart | null): Promise<string> {
+    return invoke<string>("curve_demo", { part });
   }
   saveReport(html: string, path: string | null): Promise<string> {
     return invoke<string>("save_report", { html, path });

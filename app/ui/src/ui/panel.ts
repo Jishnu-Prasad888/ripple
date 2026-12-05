@@ -2,10 +2,10 @@
 // Math, References, Decoders, Analysis, Calibration output.
 
 import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES, zoomWording } from "../ipc/defaults";
-import { MEASURE_KINDS, REF_SLOTS, type DecoderSettings, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
+import { MEASURE_KINDS, REF_SLOTS, type CurveDrive, type DecoderSettings, type DemoPart, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
-import { decoderChannels, decoderColorChannel, decoderName, decoderSummary, sourceName, triggerTypeName } from "../state/describe";
+import { curveText, decoderChannels, decoderColorChannel, decoderName, decoderSummary, sourceName, triggerTypeName } from "../state/describe";
 import { Formula, FORMULA_MAX_LEN } from "../state/formula";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
@@ -23,7 +23,7 @@ export const PANEL_TABS = [
   { id: "display", title: "Display", icon: ICONS.display, sections: ["display"] },
   { id: "analysis", title: "Analysis", icon: ICONS.analysis, sections: ["analysis"] },
   { id: "decode", title: "Decode", icon: ICONS.decode, sections: ["decoders"] },
-  { id: "tools", title: "Tools", icon: ICONS.tools, sections: ["calout"] },
+  { id: "tools", title: "Tools", icon: ICONS.tools, sections: ["calout", "curve"] },
 ] as const;
 
 const SECTION_TITLES: Record<string, string> = {
@@ -37,6 +37,7 @@ const SECTION_TITLES: Record<string, string> = {
   analysis: "Analysis",
   decoders: "Protocol decoders",
   calout: "Calibration output",
+  curve: "Component tester",
 };
 
 export class ControlPanel {
@@ -63,6 +64,7 @@ export class ControlPanel {
       analysis: () => this.analysis(),
       decoders: () => this.decoders(),
       calout: () => this.calOutput(),
+      curve: () => this.curve(),
     };
     const accents: Record<string, string> = { math: "var(--math)", refs: "var(--ref)" };
 
@@ -944,6 +946,116 @@ export class ControlPanel {
       h("p", { class: "ctl-note" }, "Square wave on the scope's calibration terminal, 32 Hz to 100 kHz. Use 1 kHz to compensate ×10 probes."),
       h("div", { class: "ctl-actions" }, h("button", { class: "btn-small wide", type: "button", onclick: () => this.act("probe-comp")?.run() }, "Probe compensation…")),
     );
+  }
+
+  /** Component tester: a part behind a series resistor, its I–V curve in XY. */
+  private curve(): HTMLElement {
+    const app = this.app;
+    const c = () => app.settings.analysis.curve;
+    const on = this.add(
+      toggle(
+        "I–V curve",
+        () => c().enabled,
+        (v) =>
+          app.update((s) => {
+            s.analysis.curve.enabled = v;
+            s.display.xy = v;
+            if (!v) return;
+            // Both channels, centred, triggered on the drive.
+            for (const ch of s.channels) {
+              ch.enabled = true;
+              ch.offset = 0;
+            }
+            s.trigger.source = 1;
+            s.trigger.level = s.analysis.curve.drive === "calibration" ? 1 : 0;
+          }),
+      ),
+    );
+    const OHMS = [100, 220, 470, 1000, 2200, 4700, 10_000, 22_000, 47_000, 100_000];
+    const ohms = this.add(
+      select(
+        "Series resistor",
+        OHMS.map((r) => ({ value: r, label: formatSI(r, "Ω", { sig: 3, trim: true }) })),
+        () => (OHMS.includes(c().ohms) ? c().ohms : 1000),
+        (v) => app.update((s) => (s.analysis.curve.ohms = v)),
+      ),
+    );
+    const drive = this.add(
+      segmented<CurveDrive>(
+        "Drive",
+        [
+          { value: "calibration", label: "Cal out", title: "The scope's calibration output: 0–2 V square" },
+          { value: "sound", label: "Sound card", title: "A sine from the sound card's line output" },
+          { value: "external", label: "External", title: "A generator you connect" },
+        ],
+        () => c().drive,
+        (v) =>
+          app.update((s) => {
+            s.analysis.curve.drive = v;
+            s.trigger.level = v === "calibration" ? 1 : 0;
+          }),
+      ),
+    );
+    const toneHz = this.add(
+      select(
+        "Tone",
+        [50, 100, 200, 500, 1000].map((f) => ({ value: f, label: formatSI(f, "Hz", { sig: 3, trim: true }) })),
+        () => c().toneHz,
+        (v) => app.update((s) => (s.analysis.curve.toneHz = v)),
+      ),
+    );
+    const toneLevel = this.add(
+      select(
+        "Level",
+        [0.1, 0.25, 0.5, 0.75, 1].map((l) => ({ value: l, label: `${l * 100} %` })),
+        () => c().toneLevel,
+        (v) => app.update((s) => (s.analysis.curve.toneLevel = v)),
+      ),
+    );
+    let demoPart: DemoPart | "" = "";
+    const demo = this.add(
+      select<DemoPart | "">(
+        "Demo part",
+        [
+          { value: "", label: "None" },
+          { value: "resistor", label: "Resistor" },
+          { value: "diode", label: "Diode" },
+          { value: "capacitor", label: "Capacitor" },
+          { value: "open", label: "Open" },
+          { value: "short", label: "Short" },
+        ],
+        () => demoPart,
+        (v) => {
+          demoPart = v;
+          void app.run("Demo part", () => app.backend.curveDemo(v || null)).then((name) => name && v && app.toast(`Simulating a ${name}`, "info"));
+        },
+      ),
+    );
+    const readout = h("p", { class: "curve-readout", role: "status", "aria-live": "polite" });
+    const wiring = h(
+      "p",
+      { class: "ctl-note" },
+      "Drive → series resistor → CH2. CH1 on the node between the resistor and the part; the part's other leg and both probe grounds to ground. The XY view plots the part's voltage against its current.",
+    );
+    const driveNote = h("p", { class: "ctl-note" });
+    const body = group("sub-list", [ohms, drive, toneHz, toneLevel, demo], [readout, driveNote, wiring]);
+    this.controls.push(body);
+    this.dynamic.push(() => {
+      const x = c();
+      body.el.hidden = !x.enabled;
+      toneHz.el.hidden = toneLevel.el.hidden = x.drive !== "sound";
+      demo.el.hidden = app.status.source.kind !== "simulator";
+      setText(readout, x.enabled ? curveText(app.status.curve) : "");
+      setText(
+        driveNote,
+        x.drive === "calibration"
+          ? "The calibration output is a 0–2 V square: a resistor shows its line and a capacitor charges and discharges, but a diode only shows its two operating points. Use a sine for full curves."
+          : x.drive === "sound"
+            ? "A sine from the sound card's line output (about ±1 V). Turn the volume up; set the level here."
+            : "Any generator, ideally a sine of a few volts. Keep the current within the part's rating.",
+      );
+    });
+    return h("div", { class: "ctl-list" }, on.el, body.el);
   }
 
   /** A note whose text comes from the settings; hidden when empty. */
