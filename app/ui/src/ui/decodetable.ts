@@ -1,0 +1,145 @@
+// Decoded data table: every item of a lane in the current record, filterable,
+// click (or Enter) to bring an item to the middle of the view while paused.
+
+import { readAnnotations, type Annotation } from "../ipc/frame";
+import type { App } from "../state/app";
+import { annotationName, decoderBits, decoderName, formatValue, isAnnotationError } from "../state/describe";
+import { centreOn } from "../state/tools";
+import { formatSI } from "../util/si";
+import { h, setText, toggleClass } from "./dom";
+import { Sheet } from "./sheet";
+
+const MAX_ROWS = 1000;
+
+/** Text a row is matched against: its name, value in every format, and "error". */
+export function rowSearchText(a: Annotation, bits: number): string {
+  const v = a.value;
+  const parts = [annotationName(a.code), formatValue(v, "hex", bits), formatValue(v, "dec", bits), formatValue(v, "ascii", bits)];
+  if (isAnnotationError(a.code)) parts.push("error");
+  return parts.join(" ").toLowerCase();
+}
+
+export class DecodeTable {
+  private sheet: Sheet;
+  private lane: 0 | 1 = 0;
+  private filter: HTMLInputElement;
+  private errorsOnly: HTMLInputElement;
+  private body: HTMLElement;
+  private info: HTMLElement;
+  private laneBtns: HTMLButtonElement[];
+  private rev = -1;
+  private last = 0;
+
+  constructor(private app: App) {
+    this.sheet = new Sheet("Decoded data", { cls: "decode-table" });
+    this.filter = h("input", { class: "field", type: "search", placeholder: "Filter: 0x41, 'A', NACK, error…", "aria-label": "Filter decoded items" });
+    this.errorsOnly = h("input", { type: "checkbox" });
+    this.filter.addEventListener("input", () => this.render(true));
+    this.errorsOnly.addEventListener("change", () => this.render(true));
+    this.laneBtns = ([0, 1] as const).map((l) =>
+      h("button", { class: "seg-btn", type: "button", role: "radio", onclick: () => ((this.lane = l), this.render(true)) }, `Lane ${l + 1}`),
+    );
+    this.body = h("tbody", {});
+    this.info = h("span", { class: "sheet-hint" });
+    this.sheet.body.append(
+      h("div", { class: "dt-tools" }, h("div", { class: "seg", role: "radiogroup", "aria-label": "Lane" }, ...this.laneBtns), this.filter),
+      h("label", { class: "dt-check" }, this.errorsOnly, "Errors only"),
+      h(
+        "div",
+        { class: "dt-scroll" },
+        h("table", { class: "dt" }, h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, "Item"), h("th", {}, "Value"), h("th", {}, ""))), this.body),
+      ),
+      h("div", { class: "sheet-actions" }, this.info),
+    );
+    app.on((c) => {
+      if (!this.sheet.isOpen) return;
+      if (c === "frame") {
+        // Live data moves on quickly; a few refreshes a second are plenty to read.
+        const now = performance.now();
+        if (now - this.last < 250) return;
+        this.render(false);
+      } else if (c === "settings" || c === "status") this.render(false);
+    });
+  }
+
+  get isOpen(): boolean {
+    return this.sheet.isOpen;
+  }
+
+  toggle(lane?: 0 | 1): void {
+    if (this.sheet.isOpen && lane === undefined) {
+      this.sheet.close();
+      return;
+    }
+    if (lane !== undefined) this.lane = lane;
+    else if (!this.app.settings.decoders[0]?.enabled && this.app.settings.decoders[1]?.enabled) this.lane = 1;
+    this.sheet.show();
+    this.render(true);
+    this.filter.focus();
+  }
+
+  private render(force: boolean): void {
+    const app = this.app;
+    const ref = app.extras.lanes[this.lane];
+    const rev = ref ? app.extras.rev : -1;
+    const dec = app.settings.decoders[this.lane];
+    this.laneBtns.forEach((b, i) => {
+      toggleClass(b, "on", i === this.lane);
+      b.setAttribute("aria-checked", i === this.lane ? "true" : "false");
+    });
+    if (!force && rev === this.rev) return;
+    this.rev = rev;
+    this.last = performance.now();
+    if (!dec?.enabled) {
+      this.body.replaceChildren(h("tr", {}, h("td", { class: "dt-empty", colspan: "4" }, `Lane ${this.lane + 1} is off. Turn it on under Decoders (D / Shift+D).`)));
+      setText(this.info, "");
+      return;
+    }
+    const items = ref ? readAnnotations(ref.frame, ref.sec) : [];
+    const bits = decoderBits(dec);
+    const q = this.filter.value.trim().toLowerCase();
+    const errs = this.errorsOnly.checked;
+    const rows = items.filter((a) => (!errs || isAnnotationError(a.code)) && (!q || rowSearchText(a, bits).includes(q)));
+    const paused = app.status.state === "paused" || app.status.state === "stopped";
+    const nErr = items.filter((a) => isAnnotationError(a.code)).length;
+    setText(
+      this.info,
+      `${decoderName(dec)} · ${rows.length === items.length ? `${items.length} items` : `${rows.length} of ${items.length}`}${nErr ? ` · ${nErr} error${nErr === 1 ? "" : "s"}` : ""}${paused ? " · click a row to centre it" : " · pause (Space) to jump to an item"}`,
+    );
+    if (!rows.length) {
+      this.body.replaceChildren(h("tr", {}, h("td", { class: "dt-empty", colspan: "4" }, items.length ? "Nothing matches the filter." : "No items decoded in this record.")));
+      return;
+    }
+    this.body.replaceChildren(
+      ...rows.slice(0, MAX_ROWS).map((a) => {
+        const err = isAnnotationError(a.code);
+        const tr = h(
+          "tr",
+          { class: err ? "err" : "", tabindex: paused ? "0" : "-1" },
+          h("td", { class: "num" }, formatSI(a.t0, "s", { sig: 4 })),
+          h("td", {}, annotationName(a.code)),
+          h("td", { class: "num" }, valueText(a, dec.format, bits)),
+          h("td", { class: "dt-flag" }, err ? "error" : ""),
+        );
+        if (paused) {
+          const go = () => app.update((s) => centreOn(s, (a.t0 + a.t1) / 2));
+          tr.addEventListener("click", go);
+          tr.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              go();
+            }
+          });
+        }
+        return tr;
+      }),
+    );
+  }
+}
+
+function valueText(a: Annotation, fmt: Parameters<typeof formatValue>[1], bits: number): string {
+  const n = annotationName(a.code);
+  if (n === "Start" || n === "Stop" || n === "Repeated start" || n === "ACK" || n === "NACK" || n === "Break") return "";
+  if (n === "Address") return `${formatValue(a.value >> 1, fmt === "ascii" || fmt === "bin" ? "hex" : fmt, 7)} ${a.value & 1 ? "R" : "W"}`;
+  return formatValue(a.value, fmt, bits);
+}
