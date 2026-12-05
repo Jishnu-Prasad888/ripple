@@ -6,10 +6,11 @@
 // replaces the local copy unless the user has changed something since.
 
 import type { Backend } from "../ipc/backend";
-import { cloneSettings, defaultSettings, emptyStatus } from "../ipc/defaults";
+import { cloneSettings, defaultSettings, emptyStatus, withDefaults } from "../ipc/defaults";
 import { decodeFrame, type Frame } from "../ipc/frame";
 import { REF_SLOTS, type RunAction, type Settings, type Status, type Theme } from "../ipc/types";
 import { palette, applyThemeCss, type Palette } from "../render/theme";
+import { Extras } from "./extras";
 import type { ViewState } from "./view";
 
 export type Change = "settings" | "status" | "frame" | "view" | "theme";
@@ -47,6 +48,10 @@ export class App {
   decodeErrors = 0;
   palette: Palette;
   view: ViewState;
+  /** Latest decoder, histogram and eye sections (kept briefly between frames). */
+  readonly extras = new Extras();
+  /** Mask counts at the last reset; the display shows counts since then. */
+  private maskBase = { tested: 0, failed: 0 };
 
   private listeners = new Set<(c: Change) => void>();
   private toastListeners = new Set<(t: Toast) => void>();
@@ -91,7 +96,7 @@ export class App {
   async start(): Promise<void> {
     applyThemeCss(this.palette);
     try {
-      const s = await this.backend.getSettings();
+      const s = withDefaults(await this.backend.getSettings());
       const columns = this.settings.display.columns;
       this.settings = s;
       // The UI owns the plot width; keep ours if it is already measured.
@@ -117,17 +122,22 @@ export class App {
     }
     this.framesReceived++;
     this.lastFrameAt = performance.now();
+    this.extras.update(this.frame, this.settings, this.lastFrameAt);
     this.emit("frame");
   }
 
   private onStatus(st: Status): void {
     this.status = st;
+    // The engine restarted its count (settings changed): follow it.
+    const m = st.mask;
+    if (!m || m.tested < this.maskBase.tested) this.maskBase = { tested: 0, failed: 0 };
     this.emit("status");
   }
 
   /** Change settings optimistically and send them to the backend. */
   update(mut: (s: Settings) => void): void {
     mut(this.settings);
+    this.extras.prune(this.settings);
     this.localRev++;
     this.emit("settings");
     this.sendSoon();
@@ -150,7 +160,7 @@ export class App {
     this.inflight = true;
     const rev = this.localRev;
     try {
-      const res = await this.backend.applySettings(cloneSettings(this.settings));
+      const res = withDefaults(await this.backend.applySettings(cloneSettings(this.settings)));
       if (rev === this.localRev) {
         // Frontend-only fields are ours.
         res.theme = this.settings.theme;
@@ -170,7 +180,8 @@ export class App {
   }
 
   /** Replace settings wholesale with a backend result (autoset). */
-  replaceSettings(s: Settings): void {
+  replaceSettings(raw: Settings): void {
+    const s = withDefaults(raw);
     s.theme = this.settings.theme;
     s.display.columns = this.settings.display.columns;
     this.settings = s;
@@ -211,6 +222,20 @@ export class App {
 
   runControl(action: RunAction): void {
     void this.run("Run control", () => this.backend.runControl(action));
+  }
+
+  /** Mask test counts since the last reset (null while no mask test runs). */
+  get maskCounts(): { tested: number; failed: number } | null {
+    const m = this.status.mask;
+    if (!m) return null;
+    return { tested: Math.max(0, m.tested - this.maskBase.tested), failed: Math.max(0, m.failed - this.maskBase.failed) };
+  }
+
+  /** Restart the mask counts from zero (client side: the contract has no reset command). */
+  resetMask(): void {
+    const m = this.status.mask;
+    this.maskBase = m ? { tested: m.tested, failed: m.failed } : { tested: 0, failed: 0 };
+    this.emit("status");
   }
 
   get paused(): boolean {

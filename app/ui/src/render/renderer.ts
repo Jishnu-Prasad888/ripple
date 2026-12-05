@@ -1,17 +1,19 @@
 // WebGL2 waveform renderer: graticule, traces (min/max envelope + connecting
-// line), dots, digital persistence, XY, spectrum. Text, markers and cursors
-// are drawn by the 2D overlay (overlay.ts) on a canvas stacked above.
+// line), dots, digital persistence, XY, spectrum, zoom view, mask envelope
+// and failures, eye-diagram density. Text, markers, cursors, decoder lanes
+// and the histogram are drawn by the 2D overlay (overlay.ts) above it.
 //
 // Hot-path rules: frame payloads are uploaded with bufferSubData straight
 // from the decoded frame's Float32Array into preallocated GPU buffers; the
 // draw path allocates nothing.
 
-import { findSection, type Frame } from "../ipc/frame";
+import { densityView, findSection, zoomTraceView, type Frame } from "../ipc/frame";
 import { Chan, FrameFlag, REF_SLOTS, SectionKind, SPECTRUM_DB, type Settings } from "../ipc/types";
+import type { Extras, SectionRef } from "../state/extras";
 import type { ViewState } from "../state/view";
 import { compile, cssColor, FloatBuffer, uniforms, type Uniforms } from "./gl";
-import { DIV_X, DIV_Y, FFT_DB_PER_DIV, FFT_DB_TOP, FFT_DIV_Y, screenLeft, screenSpan, type Layout, type Rect } from "./layout";
-import type { Palette } from "./theme";
+import { channelScale, DIV_X, DIV_Y, FFT_DB_PER_DIV, FFT_DB_TOP, FFT_DIV_Y, screenLeft, screenSpan, zoomWindow, type Layout, type Rect } from "./layout";
+import { hexToRgb, type Palette } from "./theme";
 
 const TRACE_VS = `#version 300 es
 in float aMin0; in float aMax0; in float aMin1; in float aMax1;
@@ -100,6 +102,28 @@ uniform sampler2D uTex;
 out vec4 o;
 void main() { o = texture(uTex, vUv); }`;
 
+// Eye diagram: a density texture mapped through a log scale onto the
+// channel colour, brightening to white (dark theme) or ink (light) where hot.
+const EYE_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform float uScale;
+uniform vec2 uV;
+uniform vec3 uColor;
+uniform vec3 uHot;
+out vec4 o;
+void main() {
+  float ty = mix(uV.x, uV.y, vUv.y);
+  if (ty < 0.0 || ty > 1.0) discard;
+  float c = texture(uTex, vec2(vUv.x, ty)).r * uScale;
+  if (c <= 0.0) discard;
+  float t = log(1.0 + c * 60.0) / log(61.0);
+  vec3 col = mix(uColor, uHot, smoothstep(0.6, 1.0, t));
+  float a = clamp(0.18 + 0.82 * t, 0.0, 1.0);
+  o = vec4(col * a, a);
+}`;
+
 const MAX_TRACE_ID = Chan.REF_BASE + REF_SLOTS; // CH1, CH2, Math, refs
 
 interface GridRange {
@@ -142,6 +166,8 @@ export interface DrawInput {
   layout: Layout;
   /** Wall-clock ms, for persistence decay. */
   now: number;
+  /** Latest eye density (and other kept sections). */
+  extras?: Extras;
 }
 
 const MAX_PEAKS = 6;
@@ -153,6 +179,7 @@ export class Renderer {
   private grid: { p: WebGLProgram; u: Uniforms<"uCanvas" | "uSize" | "uColor">; loc: number };
   private tex: { p: WebGLProgram; u: Uniforms<"uTex"> };
   private quadColor: { p: WebGLProgram; u: Uniforms<"uColor"> };
+  private eyeProg: { p: WebGLProgram; u: Uniforms<"uTex" | "uScale" | "uV" | "uColor" | "uHot"> };
   private vaoTrace: WebGLVertexArrayObject;
   private vaoPoint: WebGLVertexArrayObject;
   private vaoGrid: WebGLVertexArrayObject;
@@ -166,7 +193,38 @@ export class Renderer {
   private xyCount = 0;
   private specBuf: FloatBuffer;
   private gridBuf: FloatBuffer;
-  private gridGeom: { yt: GridGeom | null; xy: GridGeom | null; fft: GridGeom | null } = { yt: null, xy: null, fft: null };
+  private gridGeom: { yt: GridGeom | null; zoom: GridGeom | null; xy: GridGeom | null; fft: GridGeom | null; eye: GridGeom | null } = {
+    yt: null,
+    zoom: null,
+    xy: null,
+    fft: null,
+    eye: null,
+  };
+
+  // Zoom view: one trace per channel (CH1, CH2, Math), with its own column mapping.
+  private zoomBufs: FloatBuffer[] = [];
+  private zoomCols = new Int32Array(3);
+  private zoomStart = new Float64Array(3);
+  private zoomStep = new Float64Array(3);
+  // Mask envelope (min = lower, max = upper) and the failing columns as bars.
+  private maskBuf: FloatBuffer;
+  private maskCols = 0;
+  private failBuf: FloatBuffer;
+  private failScratch = new Float32Array(0);
+  private failCount = 0;
+  /** Columns of the last frame where the mask source left the envelope. */
+  maskFailColumns = 0;
+  // Eye density texture.
+  private eyeTex: WebGLTexture | null = null;
+  private eyeRef: SectionRef | null = null;
+  private eyeW = 0;
+  private eyeH = 0;
+  private eyeScale = 1;
+  private eyeV0 = 0;
+  private eyeDv = 1;
+  private colMask = new Float32Array(4);
+  private colMaskEdge = new Float32Array(4);
+  private colFail = new Float32Array(4);
   private gridKey = "";
 
   private uploadedFrame: Frame | null = null;
@@ -236,6 +294,8 @@ export class Renderer {
     this.tex = { p: xp, u: uniforms(gl, xp, ["uTex"] as const) };
     const qp = compile(gl, QUAD_VS, COLOR_FS);
     this.quadColor = { p: qp, u: uniforms(gl, qp, ["uColor"] as const) };
+    const ep = compile(gl, QUAD_VS, EYE_FS);
+    this.eyeProg = { p: ep, u: uniforms(gl, ep, ["uTex", "uScale", "uV", "uColor", "uHot"] as const) };
 
     const vao = () => {
       const v = gl.createVertexArray();
@@ -262,6 +322,15 @@ export class Renderer {
     this.specBuf = new FloatBuffer(gl);
     this.specBuf.reserve(8192);
     this.gridBuf = new FloatBuffer(gl);
+    for (let i = 0; i < 3; i++) {
+      const b = new FloatBuffer(gl);
+      b.reserve(2 * 4096);
+      this.zoomBufs.push(b);
+    }
+    this.maskBuf = new FloatBuffer(gl);
+    this.maskBuf.reserve(2 * 4096);
+    this.failBuf = new FloatBuffer(gl);
+    this.failBuf.reserve(2 * 4096);
 
     gl.bindVertexArray(this.vaoTrace);
     for (const l of this.trace.loc) {
@@ -304,6 +373,9 @@ export class Renderer {
     set(this.colTick, p.tickAlpha);
     set(this.colAxis, p.axisAlpha);
     set(this.colFrame, p.gridAlpha * 1.6);
+    cssColor(p.channels[3], p.additive ? 0.13 : 0.12, this.colMask);
+    cssColor(p.channels[3], p.additive ? 0.5 : 0.6, this.colMaskEdge);
+    cssColor(p.error, p.additive ? 0.2 : 0.16, this.colFail);
     this.accumKey.fill(NaN); // force a persistence clear
   }
 
@@ -315,6 +387,10 @@ export class Renderer {
     this.samplesCount.fill(0);
     this.xyCount = 0;
     this.spectrum.valid = false;
+    this.zoomCols.fill(0);
+    this.maskCols = 0;
+    this.failCount = 0;
+    this.maskFailColumns = 0;
     const cols = f.columns;
     for (const s of f.sections) {
       if (s.kind === SectionKind.Trace && s.channel < MAX_TRACE_ID && s.count === cols * 2 && cols > 1) {
@@ -338,8 +414,80 @@ export class Renderer {
         sp.bins = bins;
         sp.fMax = sp.f0 + sp.df * bins;
         this.findPeaks(f.data, s.offset + 2, bins);
+      } else if (s.kind === SectionKind.ZoomTrace && s.channel < 3) {
+        const z = zoomTraceView(f, s);
+        if (!z || z.columns < 2) continue;
+        (this.zoomBufs[s.channel] as FloatBuffer).upload(f.data, z.offset, z.columns * 2);
+        this.zoomCols[s.channel] = z.columns;
+        this.zoomStart[s.channel] = z.tStart;
+        this.zoomStep[s.channel] = z.tStep;
+      } else if (s.kind === SectionKind.Trace && s.channel === Chan.MASK && s.count === cols * 2 && cols > 1) {
+        this.maskBuf.upload(f.data, s.offset, s.count);
+        this.maskCols = cols;
       }
     }
+  }
+
+  /**
+   * Columns where the mask source leaves the envelope become full-height
+   * bars (NaN elsewhere, so the shader culls them).
+   */
+  private computeFails(f: Frame, src: number): void {
+    this.failCount = 0;
+    this.maskFailColumns = 0;
+    const env = findSection(f, SectionKind.Trace, Chan.MASK);
+    const tr = findSection(f, SectionKind.Trace, src);
+    const cols = f.columns;
+    if (!env || !tr || env.count !== cols * 2 || tr.count !== cols * 2) return;
+    if (this.failScratch.length < cols * 2) this.failScratch = new Float32Array(cols * 2);
+    const out = this.failScratch;
+    const d = f.data;
+    let n = 0;
+    for (let i = 0; i < cols; i++) {
+      const lo = d[env.offset + i] as number;
+      const hi = d[env.offset + cols + i] as number;
+      const mn = d[tr.offset + i] as number;
+      const mx = d[tr.offset + cols + i] as number;
+      const bad = Number.isFinite(lo) && Number.isFinite(hi) && Number.isFinite(mn) && (mn < lo || mx > hi);
+      out[i] = bad ? -1e3 : NaN;
+      out[cols + i] = bad ? 1e3 : NaN;
+      if (bad) n++;
+    }
+    this.maskFailColumns = n;
+    if (n === 0) return;
+    this.failBuf.upload(out, 0, cols * 2);
+    this.failCount = cols;
+  }
+
+  private uploadDensity(ref: SectionRef | null): void {
+    if (ref === this.eyeRef) return;
+    this.eyeRef = ref;
+    if (!ref) return;
+    const v = densityView(ref.frame, ref.sec);
+    if (!v) {
+      this.eyeRef = null;
+      return;
+    }
+    const gl = this.gl;
+    if (!this.eyeTex) {
+      this.eyeTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    const d = ref.frame.data;
+    let max = 0;
+    for (let i = v.offset, e = v.offset + v.w * v.h; i < e; i++) if ((d[i] as number) > max) max = d[i] as number;
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, v.w, v.h, 0, gl.RED, gl.FLOAT, d, v.offset);
+    this.eyeW = v.w;
+    this.eyeH = v.h;
+    this.eyeScale = max > 0 ? 1 / max : 0;
+    this.eyeV0 = v.v0;
+    this.eyeDv = v.dv;
   }
 
   /** Strongest local maxima, spread out across the spectrum. */
@@ -398,7 +546,8 @@ export class Renderer {
   // ---- graticule ----
 
   private buildGrid(l: Layout): void {
-    const key = `${l.width}x${l.height}:${l.yt.x},${l.yt.y},${l.yt.w},${l.yt.h}:${l.xy?.w ?? 0}:${l.fft?.h ?? 0}`;
+    const r = (x: Rect | null) => (x ? `${x.x},${x.y},${x.w},${x.h}` : "-");
+    const key = `${l.width}x${l.height}:${r(l.yt)}:${r(l.zoom)}:${r(l.xy)}:${r(l.fft)}:${r(l.eye)}`;
     if (key === this.gridKey) return;
     this.gridKey = key;
     const v: number[] = [];
@@ -459,8 +608,10 @@ export class Renderer {
       return { lines, dots, axis, frame };
     };
     this.gridGeom.yt = mk(l.yt, DIV_X, DIV_Y);
+    this.gridGeom.zoom = l.zoom ? mk(l.zoom, DIV_X, DIV_Y) : null;
     this.gridGeom.xy = l.xy ? mk(l.xy, DIV_Y, DIV_Y) : null;
     this.gridGeom.fft = l.fft ? mk(l.fft, DIV_X, FFT_DIV_Y) : null;
+    this.gridGeom.eye = l.eye ? mk(l.eye, 8, DIV_Y) : null;
     const arr = new Float32Array(v);
     this.gridBuf.upload(arr, 0, arr.length);
   }
@@ -700,7 +851,11 @@ export class Renderer {
     const gl = this.gl;
     if (gl.isContextLost()) return;
     this.setPalette(p);
-    if (f && f !== this.uploadedFrame) this.upload(f);
+    if (f && f !== this.uploadedFrame) {
+      this.upload(f);
+      if (s.analysis?.mask.enabled) this.computeFails(f, s.analysis.mask.source);
+    }
+    this.uploadDensity(input.extras?.density ?? null);
     this.buildGrid(l);
 
     gl.disable(gl.DEPTH_TEST);
@@ -715,12 +870,15 @@ export class Renderer {
     if (showYt && this.gridGeom.yt) this.drawGrid(l, this.gridGeom.yt);
     if (l.xy && this.gridGeom.xy) this.drawGrid(l, this.gridGeom.xy);
     if (l.fft && this.gridGeom.fft) this.drawGrid(l, this.gridGeom.fft);
+    if (l.zoom && this.gridGeom.zoom) this.drawGrid(l, this.gridGeom.zoom);
+    if (l.eye && this.gridGeom.eye) this.drawGrid(l, this.gridGeom.eye);
 
     gl.enable(gl.SCISSOR_TEST);
     const dpr = l.dpr;
 
     if (f && showYt) {
       this.setViewport(l.yt, l);
+      if (s.analysis?.mask.enabled) this.drawMask(f, s, l.yt, dpr);
       this.drawRefs(f, s, view, p, l.yt.w, l.yt.h, dpr);
       const persist = s.display.persistence !== 0;
       if (persist) this.drawPersistent(f, s, view, p, l, input.now);
@@ -741,13 +899,109 @@ export class Renderer {
       }
     }
 
+    if (f && l.zoom) {
+      this.setViewport(l.zoom, l);
+      this.drawZoom(s, view, p, l.zoom, dpr);
+    }
+
     if (f && l.fft && this.spectrum.valid) {
       this.setViewport(l.fft, l);
       this.drawSpectrum(p, l.fft, dpr);
     }
 
+    if (l.eye && this.eyeRef && this.eyeTex) {
+      this.setViewport(l.eye, l);
+      this.drawEye(s, p);
+    }
+
     gl.disable(gl.SCISSOR_TEST);
     gl.bindVertexArray(null);
+  }
+
+  /** The zoom view: zoom traces mapped by their own t_start/t_step onto the (optimistic) zoom window. */
+  private drawZoom(s: Settings, view: ViewState, p: Palette, r: Rect, dpr: number): void {
+    const win = zoomWindow(s);
+    const order: number[] = view.selected === 0 ? [2, 1, 0] : view.selected === 1 ? [2, 0, 1] : [1, 0, 2];
+    for (const ch of order) {
+      const cols = this.zoomCols[ch] as number;
+      if (!cols) continue;
+      if (ch === 2 ? !s.math.enabled : !s.channels[ch as 0 | 1].enabled) continue;
+      const { vpd, offset } = channelScale(s, ch);
+      const ys = 1 / ((DIV_Y / 2) * vpd);
+      const a = ((this.zoomStart[ch] as number) - win.left) / win.span;
+      const b = (this.zoomStep[ch] as number) / win.span;
+      this.drawTrace(this.zoomBufs[ch] as FloatBuffer, cols, false, a, b, ys, offset * ys, r.w, r.h, dpr, ch, p);
+    }
+  }
+
+  /** Mask: the allowed band, its edges, and full-height bars where the source left it. */
+  private drawMask(f: Frame, s: Settings, r: Rect, dpr: number): void {
+    const { a, b } = this.columnMap(f, s);
+    if (this.failCount) {
+      this.drawBand(this.failBuf, this.failCount, a, b, 1, 0, this.colFail, r.w);
+    }
+    if (!this.maskCols) return;
+    const { vpd, offset } = channelScale(s, s.analysis.mask.source);
+    const ys = 1 / ((DIV_Y / 2) * vpd);
+    this.drawBand(this.maskBuf, this.maskCols, a, b, ys, offset * ys, this.colMask, r.w);
+    // Edges: the lower then the upper bound as thin lines.
+    const gl = this.gl;
+    const u = this.trace.u;
+    const thick = (0.5 * dpr) / r.h;
+    for (const off of [0, this.maskCols * 4]) {
+      const [l0, l1, l2, l3] = this.trace.loc as [number, number, number, number];
+      gl.bindVertexArray(this.vaoTrace);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.maskBuf.buf);
+      gl.vertexAttribPointer(l0, 1, gl.FLOAT, false, 4, off);
+      gl.vertexAttribPointer(l1, 1, gl.FLOAT, false, 4, off);
+      gl.vertexAttribPointer(l2, 1, gl.FLOAT, false, 4, off + 4);
+      gl.vertexAttribPointer(l3, 1, gl.FLOAT, false, 4, off + 4);
+      gl.uniform1i(u.uMode, 1);
+      gl.uniform1f(u.uThick, thick);
+      gl.uniform4fv(u.uColor, this.colMaskEdge);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.maskCols - 1);
+    }
+  }
+
+  /** Filled [min, max] bars per column, no line or glow. */
+  private drawBand(buf: FloatBuffer, cols: number, a: number, b: number, ys: number, yb: number, color: Float32Array, pxW: number): void {
+    const gl = this.gl;
+    const u = this.trace.u;
+    gl.useProgram(this.trace.p);
+    this.bindTrace(buf, cols, false);
+    gl.uniform1f(u.uA, a);
+    gl.uniform1f(u.uB, b);
+    gl.uniform1f(u.uMinW, 1 / pxW);
+    gl.uniform1f(u.uYS, ys);
+    gl.uniform1f(u.uYB, yb);
+    gl.uniform1i(u.uMode, 0);
+    gl.uniform1f(u.uThick, 0);
+    gl.uniform4fv(u.uColor, color);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cols);
+  }
+
+  /** Eye density, mapped onto the source channel's ±4 div. */
+  private drawEye(s: Settings, p: Palette): void {
+    const gl = this.gl;
+    const src = s.analysis.eye.source;
+    const { vpd, offset } = channelScale(s, src);
+    const vBottom = -4 * vpd - offset;
+    const vTop = 4 * vpd - offset;
+    const span = this.eyeH * this.eyeDv;
+    gl.useProgram(this.eyeProg.p);
+    gl.bindVertexArray(this.vaoEmpty);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.eyeTex);
+    const u = this.eyeProg.u;
+    gl.uniform1i(u.uTex, 0);
+    gl.uniform1f(u.uScale, this.eyeScale);
+    gl.uniform2f(u.uV, (vBottom - this.eyeV0) / span, (vTop - this.eyeV0) / span);
+    const c = hexToRgb(p.channels[src] as string);
+    gl.uniform3f(u.uColor, c[0], c[1], c[2]);
+    if (p.additive) gl.uniform3f(u.uHot, 1, 1, 1);
+    else gl.uniform3f(u.uHot, 0.1, 0.1, 0.12);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    void this.eyeW;
   }
 
   private drawXy(sx: number, sy: number, ox: number, oy: number, p: Palette, dpr: number): void {

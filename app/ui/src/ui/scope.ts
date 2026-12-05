@@ -2,7 +2,7 @@
 // interaction (wheel, drag, double-click), and the debug overlay.
 
 import { FrameFlag } from "../ipc/types";
-import { computeLayout, inside, screenSpan, xToTime, yToVolts, channelScale, type Layout } from "../render/layout";
+import { computeLayout, detailWindow, inside, mainWindow, screenSpan, xToWin, yToVolts, channelScale, type Layout } from "../render/layout";
 import { Overlay, type Hit } from "../render/overlay";
 import { PerfStats } from "../render/perf";
 import { Renderer } from "../render/renderer";
@@ -16,8 +16,10 @@ type Drag =
   | { kind: "trigger-level" }
   | { kind: "trigger-pos"; startX: number; startPos: number }
   | { kind: "offset"; ch: number; startY: number; startOffset: number }
-  | { kind: "pan"; startX: number; startY: number; startDelay: number; startOffsets: [number, number]; ch: number; axis: "x" | "y" | null; xy: boolean }
-  | { kind: "cursor"; which: "t0" | "t1" | "v0" | "v1" };
+  | { kind: "pan"; startX: number; startY: number; startDelay: number; startOffsets: [number, number]; ch: number; axis: "x" | "y" | null; xy: boolean; zoom: boolean; startCenter: number }
+  | { kind: "cursor"; which: "t0" | "t1" | "v0" | "v1" }
+  | { kind: "zoom-move"; startX: number; startCenter: number }
+  | { kind: "zoom-edge" };
 
 export class ScopeView {
   readonly el: HTMLDivElement;
@@ -99,7 +101,16 @@ export class ScopeView {
       const roll = f ? (f.flags & FrameFlag.ROLL) !== 0 : false;
       // Overlay content that depends on the frame itself.
       const s = this.app.settings;
-      const needs = this.app.view.cursors.mode === "track" || s.display.fft.enabled || roll !== this.lastRollFlag;
+      const a = s.analysis;
+      // Frame-dependent overlay content: tracking cursors, spectrum peaks, decoder lanes, histogram, eye.
+      const needs =
+        this.app.view.cursors.mode === "track" ||
+        s.display.fft.enabled ||
+        roll !== this.lastRollFlag ||
+        s.decoders.some((d) => d.enabled) ||
+        a.histogram.enabled ||
+        a.eye.enabled ||
+        a.mask.enabled;
       this.lastRollFlag = roll;
       this.request(needs);
       return;
@@ -153,7 +164,7 @@ export class ScopeView {
     const app = this.app;
     const l = this.getLayout();
     if (this.renderer) {
-      this.renderer.draw({ settings: app.settings, frame: app.frame, view: app.view, palette: app.palette, layout: l, now: t0 });
+      this.renderer.draw({ settings: app.settings, frame: app.frame, view: app.view, palette: app.palette, layout: l, now: t0, extras: app.extras });
     }
     if (this.needOverlay) {
       this.needOverlay = false;
@@ -185,6 +196,9 @@ export class ScopeView {
       layout: l,
       spectrum: r.spectrum,
       sampleAt: (ch, t) => r.sampleAt(app.frame, ch, t),
+      extras: app.extras,
+      mask: app.maskCounts,
+      maskFailColumns: r.maskFailColumns,
     });
   }
 
@@ -245,7 +259,14 @@ export class ScopeView {
       return;
     }
     const l = this.getLayout();
-    if (inside(l.fft, p.x, p.y)) return;
+    if (inside(l.fft, p.x, p.y) || inside(l.eye, p.x, p.y)) return;
+    const inZoom = !!l.zoom && (inside(l.zoom, p.x, p.y) || inside(l.lanes[0], p.x, p.y) || inside(l.lanes[1], p.x, p.y));
+    if (inZoom && !e.shiftKey) {
+      // Over the magnified view the wheel changes the zoom factor (scroll down = less zoom).
+      const f = field("zoom-factor");
+      if (f) app.update((s) => f.step(s, -dir));
+      return;
+    }
     if (e.shiftKey) {
       const f = field(`vpd:${app.view.selected}`);
       if (f) app.update((s) => f.step(s, dir));
@@ -264,7 +285,9 @@ export class ScopeView {
     const l = this.getLayout();
     let drag: Drag | null = null;
     if (hit) drag = this.dragFromHit(hit, p.y, p.x);
-    if (!drag && (inside(l.yt, p.x, p.y) || inside(l.xy, p.x, p.y)) && !inside(l.fft, p.x, p.y)) {
+    const inZoom = !!l.zoom && (inside(l.zoom, p.x, p.y) || inside(l.lanes[0], p.x, p.y) || inside(l.lanes[1], p.x, p.y));
+    const inLanes = inside(l.lanes[0], p.x, p.y) || inside(l.lanes[1], p.x, p.y);
+    if (!drag && (inside(l.yt, p.x, p.y) || inside(l.xy, p.x, p.y) || inZoom || inLanes) && !inside(l.fft, p.x, p.y)) {
       drag = {
         kind: "pan",
         startX: p.x,
@@ -274,6 +297,8 @@ export class ScopeView {
         ch: app.view.selected,
         axis: null,
         xy: s.display.xy,
+        zoom: inZoom,
+        startCenter: s.display.zoom.center,
       };
       if (app.view.selected === 2) drag.startOffsets = [s.math.offset, s.channels[1].offset];
     }
@@ -305,6 +330,11 @@ export class ScopeView {
         return { kind: "cursor", which: "v0" };
       case "cursor-v1":
         return { kind: "cursor", which: "v1" };
+      case "zoom-region":
+        return { kind: "zoom-move", startX: x, startCenter: s.display.zoom.center };
+      case "zoom-l":
+      case "zoom-r":
+        return { kind: "zoom-edge" };
       default:
         return null;
     }
@@ -320,9 +350,10 @@ export class ScopeView {
       let cursor = "crosshair";
       if (hit) {
         if (hit.kind === "trig-level" || hit.kind === "ground" || hit.kind === "cursor-v0" || hit.kind === "cursor-v1") cursor = "ns-resize";
-        else if (hit.kind === "trig-pos" || hit.kind === "cursor-t0" || hit.kind === "cursor-t1") cursor = "ew-resize";
+        else if (hit.kind === "trig-pos" || hit.kind === "cursor-t0" || hit.kind === "cursor-t1" || hit.kind === "zoom-l" || hit.kind === "zoom-r") cursor = "ew-resize";
+        else if (hit.kind === "zoom-region") cursor = "grab";
         else if (hit.kind === "readout") cursor = "text";
-      } else if (!inside(l.yt, p.x, p.y) && !inside(l.xy, p.x, p.y)) cursor = "default";
+      } else if (!inside(l.yt, p.x, p.y) && !inside(l.xy, p.x, p.y) && !inside(l.zoom, p.x, p.y)) cursor = "default";
       if (this.overlayCanvas.style.cursor !== cursor) this.overlayCanvas.style.cursor = cursor;
       return;
     }
@@ -331,7 +362,7 @@ export class ScopeView {
     switch (d.kind) {
       case "trigger-level": {
         const { vpd, offset } = channelScale(s, s.trigger.source);
-        const v = yToVolts(r, vpd, offset, p.y);
+        const v = yToVolts(l.detail, vpd, offset, p.y);
         app.update((st) => (st.trigger.level = roundTo(v, vpd / 50)));
         break;
       }
@@ -342,7 +373,7 @@ export class ScopeView {
       }
       case "offset": {
         const { vpd } = channelScale(s, d.ch);
-        const dv = ((d.startY - p.y) / (r.h / 8)) * vpd;
+        const dv = ((d.startY - p.y) / (l.detail.h / 8)) * vpd;
         const f = field(`offset:${d.ch}`);
         if (f) app.update((st) => f.set(st, roundTo(d.startOffset + dv, vpd / 25)));
         break;
@@ -360,12 +391,17 @@ export class ScopeView {
           const vpd = s.channels[ch].voltsPerDiv;
           const dv = ((d.axis === "x" ? dx : -dy) / (rr.w / 8)) * vpd;
           app.update((st) => (st.channels[ch].offset = roundTo(d.startOffsets[ch] + dv, vpd / 25)));
+        } else if (d.axis === "x" && d.zoom) {
+          // Dragging the magnified view moves the zoom window under it.
+          const span = detailWindow(s).span;
+          const dt = (dx / r.w) * span;
+          app.update((st) => (st.display.zoom.center = roundTo(d.startCenter - dt, span / 500)));
         } else if (d.axis === "x") {
           const dt = (dx / r.w) * screenSpan(s);
           app.update((st) => (st.timebase.delay = roundTo(d.startDelay - dt, st.timebase.secPerDiv / 50)));
         } else {
           const { vpd } = channelScale(s, d.ch);
-          const dv = (-dy / (r.h / 8)) * vpd;
+          const dv = (-dy / (l.detail.h / 8)) * vpd;
           const start = d.ch === 2 ? d.startOffsets[0] : d.startOffsets[d.ch as 0 | 1];
           const f = field(`offset:${d.ch}`);
           if (f) app.update((st) => f.set(st, roundTo(start + dv, vpd / 25)));
@@ -374,13 +410,29 @@ export class ScopeView {
       }
       case "cursor": {
         const c = app.view.cursors;
+        const dr = l.detail;
         app.updateView((v) => {
-          if (d.which === "t0" || d.which === "t1") v.cursors.t[d.which === "t0" ? 0 : 1] = xToTime(r, s, p.x);
+          if (d.which === "t0" || d.which === "t1") v.cursors.t[d.which === "t0" ? 0 : 1] = xToWin(dr, detailWindow(s), p.x);
           else {
             const { vpd, offset } = channelScale(s, c.channel);
-            v.cursors.v[d.which === "v0" ? 0 : 1] = yToVolts(r, vpd, offset, p.y);
+            v.cursors.v[d.which === "v0" ? 0 : 1] = yToVolts(dr, vpd, offset, p.y);
           }
         });
+        break;
+      }
+      case "zoom-move": {
+        const span = mainWindow(s).span;
+        const dt = ((p.x - d.startX) / r.w) * span;
+        app.update((st) => (st.display.zoom.center = roundTo(d.startCenter + dt, span / 2000)));
+        break;
+      }
+      case "zoom-edge": {
+        // Resize symmetrically about the zoom centre.
+        const mw = mainWindow(s);
+        const cx = r.x + ((s.display.zoom.center - mw.left) / mw.span) * r.w;
+        const half = Math.max(2 * this.dpr, Math.abs(p.x - cx));
+        const factor = Math.min(1000, Math.max(2, r.w / (2 * half)));
+        app.update((st) => (st.display.zoom.factor = parseFloat(factor.toPrecision(3))));
         break;
       }
     }
@@ -397,7 +449,7 @@ export class ScopeView {
     const p = this.toDevice(e);
     const hit = this.overlay.hitTest(p.x, p.y, 2 * this.dpr);
     if (!hit) return;
-    const id = hit.kind === "readout" ? hit.field : hit.kind === "trig-level" ? "level" : hit.kind === "ground" ? `offset:${hit.ch}` : hit.kind === "trig-pos" ? hit.field : "";
+    const id = hit.kind === "trig-level" ? "level" : hit.kind === "ground" ? `offset:${hit.ch}` : hit.field;
     if (!id) return;
     const f = field(id);
     if (!f) return;

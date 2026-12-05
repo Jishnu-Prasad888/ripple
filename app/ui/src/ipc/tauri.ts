@@ -1,8 +1,9 @@
 // Real backend: Tauri commands plus two IPC channels (docs/IPC.md).
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Backend } from "./backend";
+import type { Backend, SaveKind } from "./backend";
 import type {
+  BodeRequest,
   CalibrationResult,
   CalibrationStep,
   CaptureInfo,
@@ -11,11 +12,13 @@ import type {
   MeasureChannel,
   RunAction,
   Settings,
+  SetupInfo,
   Status,
 } from "./types";
 
-const FILTERS: Record<ExportFormat | "ripple", { name: string; extensions: string[] }> = {
+const FILTERS: Record<SaveKind, { name: string; extensions: string[] }> = {
   ripple: { name: "Ripple capture", extensions: ["ripple"] },
+  svg: { name: "SVG image", extensions: ["svg"] },
   csv: { name: "CSV", extensions: ["csv"] },
   npy: { name: "NumPy array", extensions: ["npy"] },
   wav: { name: "WAV audio", extensions: ["wav"] },
@@ -90,14 +93,46 @@ export class TauriBackend implements Backend {
     return invoke("connect_hardware");
   }
 
+  saveSvg(svg: string, path: string | null): Promise<string> {
+    return invoke<string>("save_svg", { svg, path });
+  }
+  listSetups(): Promise<SetupInfo[]> {
+    return invoke<SetupInfo[]>("list_setups");
+  }
+  saveSetup(name: string): Promise<void> {
+    return invoke("save_setup", { name });
+  }
+  loadSetup(name: string): Promise<Settings> {
+    return invoke<Settings>("load_setup", { name });
+  }
+  deleteSetup(name: string): Promise<void> {
+    return invoke("delete_setup", { name });
+  }
+  loggerStart(path: string | null, maxBytes: number | null): Promise<string> {
+    return invoke<string>("logger_start", { path, maxBytes });
+  }
+  loggerStop(): Promise<void> {
+    return invoke("logger_stop");
+  }
+  listAudioOutputs(): Promise<string[]> {
+    return invoke<string[]>("list_audio_outputs");
+  }
+  bodeStart(req: BodeRequest): Promise<void> {
+    return invoke("bode_start", { startHz: req.startHz, stopHz: req.stopHz, points: req.points, amplitude: req.amplitude, device: req.device });
+  }
+  bodeStop(): Promise<void> {
+    return invoke("bode_stop");
+  }
+
   async pickOpenCapture(): Promise<string | null> {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const r = await open({ multiple: false, directory: false, filters: [FILTERS.ripple], title: "Open capture" });
     return typeof r === "string" ? r : null;
   }
 
-  async pickSavePath(kind: ExportFormat | "ripple", defaultName: string): Promise<string | null> {
+  async pickSavePath(kind: SaveKind, defaultName: string): Promise<string | null> {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    return save({ filters: [FILTERS[kind]], defaultPath: defaultName, title: kind === "ripple" ? "Save capture" : `Export ${kind.toUpperCase()}` });
+    const title = kind === "ripple" ? "Save capture" : kind === "svg" ? "Save SVG" : `Export ${kind.toUpperCase()}`;
+    return save({ filters: [FILTERS[kind]], defaultPath: defaultName, title });
   }
 }

@@ -1,10 +1,12 @@
-// Right-hand control panel: Channels, Timebase, Trigger, Measure, Display, Math, References.
+// Right-hand control panel: Channels, Timebase, Trigger, Measure, Display,
+// Math, References, Decoders, Analysis, Calibration output.
 
 import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES, zoomWording } from "../ipc/defaults";
-import { MEASURE_KINDS, REF_SLOTS, type MeasureChannel, type MeasureKind } from "../ipc/types";
+import { MEASURE_KINDS, REF_SLOTS, type DecoderSettings, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
-import { formatPoints, formatRate, formatScale } from "../util/si";
+import { decoderSummary, sourceName, triggerTypeName } from "../state/describe";
+import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
 import { group, segmented, select, stepper, toggle, type Control } from "./controls";
 import { h, icon, ICONS, setText, toggleClass } from "./dom";
@@ -28,11 +30,17 @@ export class ControlPanel {
       this.section("display", "Display", this.display()),
       this.section("math", "Math", this.math(), "var(--math)"),
       this.section("refs", "References", this.refs(), "var(--ref)"),
+      this.section("decoders", "Decoders", this.decoders(), undefined, true),
+      this.section("analysis", "Analysis", this.analysis(), undefined, true),
+      this.section("calout", "Calibration output", this.calOutput(), undefined, true),
       h(
         "div",
         { class: "panel-footer" },
         h("button", { class: "btn-ghost", type: "button", onclick: () => act("calibration")?.run() }, icon(ICONS.wand, 14), "Calibrate…"),
         h("button", { class: "btn-ghost", type: "button", onclick: () => act("captures")?.run() }, icon(ICONS.folder, 14), "Captures…"),
+        h("button", { class: "btn-ghost", type: "button", onclick: () => act("setups")?.run() }, icon(ICONS.layers, 14), "Setups…"),
+        h("button", { class: "btn-ghost", type: "button", onclick: () => act("logger")?.run() }, icon(ICONS.rec, 14), "Logger…"),
+        h("button", { class: "btn-ghost", type: "button", onclick: () => act("bode")?.run() }, icon(ICONS.bode, 14), "Bode plot…"),
         h("button", { class: "btn-ghost", type: "button", onclick: () => act("help")?.run() }, icon(ICONS.keyboard, 14), "Shortcuts"),
       ),
     );
@@ -49,12 +57,25 @@ export class ControlPanel {
     for (const d of this.dynamic) d();
   }
 
+  /** Open the panel and a section in it, scroll it into view and focus its first control. */
+  reveal(id: string): void {
+    this.app.updateView((v) => {
+      v.panelOpen = true;
+      v.collapsed[id] = false;
+    });
+    const sec = this.el.querySelector<HTMLElement>(`[data-sec="${id}"]`);
+    if (!sec) return;
+    sec.scrollIntoView({ block: "start", behavior: "smooth" });
+    sec.querySelector<HTMLElement>(".sec-body [tabindex='0'], .sec-body button, .sec-body select")?.focus({ preventScroll: true });
+  }
+
   private add<T extends Control>(c: T): T {
     this.controls.push(c);
     return c;
   }
 
-  private section(id: string, title: string, content: HTMLElement, accent?: string): HTMLElement {
+  /** Sections that start collapsed until the user opens them (the v2 extras). */
+  private section(id: string, title: string, content: HTMLElement, accent?: string, startCollapsed = false): HTMLElement {
     const bodyId = `sec-${id}`;
     const head = h(
       "button",
@@ -64,11 +85,11 @@ export class ControlPanel {
     );
     const inner = h("div", { class: "sec-inner" }, content);
     const body = h("div", { class: "sec-body", id: bodyId }, inner);
-    const sec = h("section", { class: "sec" }, head, body);
+    const sec = h("section", { class: "sec", "data-sec": id }, head, body);
     if (accent) sec.style.setProperty("--sec-accent", accent);
-    head.addEventListener("click", () => this.app.updateView((v) => (v.collapsed[id] = !v.collapsed[id])));
+    head.addEventListener("click", () => this.app.updateView((v) => (v.collapsed[id] = !(v.collapsed[id] ?? startCollapsed))));
     this.dynamic.push(() => {
-      const closed = !!this.app.view.collapsed[id];
+      const closed = this.app.view.collapsed[id] ?? startCollapsed;
       toggleClass(sec, "collapsed", closed);
       head.setAttribute("aria-expanded", closed ? "false" : "true");
     });
@@ -127,6 +148,7 @@ export class ControlPanel {
     const rates: { value: number | null; label: string }[] = [{ value: null, label: "Auto" }, ...SAMPLE_RATES.map((r) => ({ value: r, label: formatRate(r) }))];
     const depths: { value: number | null; label: string }[] = [{ value: null, label: "Auto (screen)" }, ...MEMORY_DEPTHS.map((d) => ({ value: d, label: `${formatPoints(d)}` }))];
     const avg = this.add(stepper(app, "averages", "Averages"));
+    const ets = this.add(stepper(app, "ets", "ETS factor"));
     const c = group("ctl-list", [
       this.add(stepper(app, "tdiv", "Time/div")),
       this.add(stepper(app, "delay", "Delay")),
@@ -140,16 +162,21 @@ export class ControlPanel {
             { value: "average", label: "Avg", title: "Average" },
             { value: "hires", label: "Hi-res", title: "High resolution" },
             { value: "peak", label: "Peak", title: "Peak detect" },
+            { value: "ets", label: "ETS", title: "Equivalent-time sampling (Shift+E): repetitive signals only" },
           ],
           () => acq().mode,
           (v) => app.update((s) => (s.acquisition.mode = v)),
         ),
       ),
       avg,
+      ets,
     ]);
+    const etsNote = h("p", { class: "ctl-note" }, "Repetitive signals only: records are interleaved by trigger phase. Needs a stable edge trigger.");
+    c.el.append(etsNote);
     const rateNote = h("p", { class: "ctl-note" });
     this.dynamic.push(() => {
       avg.el.hidden = acq().mode !== "average";
+      ets.el.hidden = etsNote.hidden = acq().mode !== "ets";
       const st = app.status;
       setText(rateNote, st.sampleRate ? `Running at ${formatRate(st.sampleRate)}, ${formatPoints(st.recordLength)} per record` : "");
     });
@@ -160,28 +187,145 @@ export class ControlPanel {
   private trigger(): HTMLElement {
     const app = this.app;
     const t = () => app.settings.trigger;
-    return group("ctl-list", [
+    const types: { value: TriggerType; label: string }[] = (["edge", "pulse", "runt", "timeout", "slope", "decode"] as const).map((v) => ({ value: v, label: triggerTypeName(v) }));
+    const polarity = (get: () => "positive" | "negative", set: (v: "positive" | "negative") => void) =>
+      this.add(segmented("Polarity", [{ value: "positive", label: "+ Positive" }, { value: "negative", label: "− Negative" }], get, set));
+
+    // Fields per type; only the current type's rows are shown.
+    const edge = this.add(segmented("Edge", [{ value: "rising", label: "↑ Rising" }, { value: "falling", label: "↓ Falling" }], () => t().edge, (v) => app.update((s) => (s.trigger.edge = v))));
+    const level = this.add(stepper(app, "level", "Level"));
+    const hyst = this.add(stepper(app, "hysteresis", "Hysteresis"));
+    const t2 = this.add(stepper(app, "pulse-t2", "Width t2"));
+    const pulse = group("sub-list", [
+      polarity(() => t().pulse.polarity, (v) => app.update((s) => (s.trigger.pulse.polarity = v))),
       this.add(
-        segmented(
-          "Mode",
+        select(
+          "Width",
           [
-            { value: "auto", label: "Auto" },
-            { value: "normal", label: "Normal" },
-            { value: "single", label: "Single" },
+            { value: "lt", label: "Shorter than t1" },
+            { value: "gt", label: "Longer than t1" },
+            { value: "within", label: "Between t1, t2" },
+            { value: "outside", label: "Outside t1, t2" },
           ],
-          () => t().mode,
-          (v) => {
-            app.update((s) => (s.trigger.mode = v));
-            if (v === "single") app.runControl("single");
-          },
+          () => t().pulse.condition,
+          (v) => app.update((s) => (s.trigger.pulse.condition = v)),
         ),
       ),
-      this.add(segmented("Source", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => t().source, (v) => app.update((s) => (s.trigger.source = v)))),
-      this.add(segmented("Edge", [{ value: "rising", label: "↑ Rising" }, { value: "falling", label: "↓ Falling" }], () => t().edge, (v) => app.update((s) => (s.trigger.edge = v)))),
-      this.add(stepper(app, "level", "Level")),
-      this.add(stepper(app, "hysteresis", "Hysteresis")),
-      this.add(stepper(app, "position", "Position")),
-    ]).el;
+      this.add(stepper(app, "pulse-t1", "Width t1")),
+      t2,
+    ]);
+    const runt = group("sub-list", [
+      polarity(() => t().runt.polarity, (v) => app.update((s) => (s.trigger.runt.polarity = v))),
+      this.add(stepper(app, "runt-low", "Low threshold")),
+      this.add(stepper(app, "runt-high", "High threshold")),
+    ]);
+    const timeout = group("sub-list", [
+      this.add(segmented("Stays", [{ value: "high", label: "High" }, { value: "low", label: "Low" }], () => t().timeout.polarity, (v) => app.update((s) => (s.trigger.timeout.polarity = v)))),
+      this.add(stepper(app, "timeout", "For longer than")),
+    ]);
+    const slope = group("sub-list", [
+      this.add(segmented("Edge", [{ value: "rising", label: "↑ Rising" }, { value: "falling", label: "↓ Falling" }], () => t().slope.edge, (v) => app.update((s) => (s.trigger.slope.edge = v)))),
+      this.add(stepper(app, "slope-low", "Low threshold")),
+      this.add(stepper(app, "slope-high", "High threshold")),
+      this.add(segmented("Transition", [{ value: "lt", label: "Faster than" }, { value: "gt", label: "Slower than" }], () => t().slope.condition, (v) => app.update((s) => (s.trigger.slope.condition = v)))),
+      this.add(stepper(app, "slope-time", "Time")),
+    ]);
+    const decValue = this.add(stepper(app, "decode-value", "Value"));
+    const decNote = h("p", { class: "ctl-note" });
+    const decode = group(
+      "sub-list",
+      [
+        this.add(segmented("Lane", [{ value: 0, label: "Lane 1" }, { value: 1, label: "Lane 2" }], () => t().decode.lane, (v) => app.update((s) => (s.trigger.decode.lane = v)))),
+        this.add(
+          segmented(
+            "Match",
+            [
+              { value: "any", label: "Any item" },
+              { value: "value", label: "Value" },
+              { value: "error", label: "Error" },
+            ],
+            () => t().decode.match,
+            (v) => app.update((s) => (s.trigger.decode.match = v)),
+          ),
+        ),
+        decValue,
+      ],
+      [decNote],
+    );
+    const source = this.add(
+      segmented(
+        "Source",
+        [
+          { value: 0, label: "CH1" },
+          { value: 1, label: "CH2" },
+          { value: 2, label: "Math", title: "Trigger on the math trace" },
+        ],
+        () => t().source,
+        (v) => app.update((s) => (s.trigger.source = v)),
+      ),
+    );
+    const c = group(
+      "ctl-list",
+      [
+        this.add(
+          segmented(
+            "Mode",
+            [
+              { value: "auto", label: "Auto" },
+              { value: "normal", label: "Normal" },
+              { value: "single", label: "Single" },
+            ],
+            () => t().mode,
+            (v) => {
+              app.update((s) => (s.trigger.mode = v));
+              if (v === "single") app.runControl("single");
+            },
+          ),
+        ),
+        this.add(select("Type", types, () => t().type, (v) => app.update((s) => (s.trigger.type = v)))),
+        source,
+        edge,
+        level,
+        hyst,
+      ],
+      [pulse.el, runt.el, timeout.el, slope.el, decode.el],
+    );
+    this.controls.push(pulse, runt, timeout, slope, decode);
+    c.el.append(
+      this.add(
+        select(
+          "Reject",
+          [
+            { value: "none", label: "None" },
+            { value: "hf", label: "HF reject" },
+            { value: "lf", label: "LF reject" },
+          ],
+          () => t().reject,
+          (v) => app.update((s) => (s.trigger.reject = v)),
+        ),
+      ).el,
+      this.add(stepper(app, "position", "Position")).el,
+    );
+    this.dynamic.push(() => {
+      const ty = t().type;
+      edge.el.hidden = ty !== "edge";
+      // Pulse and timeout qualify crossings of the main level; runt and slope have two thresholds of their own.
+      level.el.hidden = hyst.el.hidden = !(ty === "edge" || ty === "pulse" || ty === "timeout");
+      pulse.el.hidden = ty !== "pulse";
+      runt.el.hidden = ty !== "runt";
+      timeout.el.hidden = ty !== "timeout";
+      slope.el.hidden = ty !== "slope";
+      decode.el.hidden = ty !== "decode";
+      source.el.hidden = ty === "decode";
+      const pc = t().pulse.condition;
+      t2.el.hidden = !(pc === "within" || pc === "outside");
+      decValue.el.hidden = t().decode.match !== "value";
+      const lane = app.settings.decoders[t().decode.lane];
+      setText(decNote, lane?.enabled ? `On ${decoderSummary(lane)}` : `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`);
+      toggleClass(decNote, "warn", !lane?.enabled);
+      (source.el.querySelectorAll(".seg-btn")[2] as HTMLButtonElement).disabled = !app.settings.math.enabled;
+    });
+    return c.el;
   }
 
   private measure(): HTMLElement {
@@ -201,6 +345,14 @@ export class ControlPanel {
     });
     const stats = this.add(toggle("Statistics", () => app.settings.measureStats, (v) => app.update((s) => (s.measureStats = v))));
     const full = h("p", { class: "ctl-note" }, "Eight measurements at most. Remove one to add another.");
+    const kindNote = h("p", { class: "ctl-note" });
+    const syncNote = () => {
+      const k = kindSel.value as MeasureKind;
+      setText(kindNote, k === "power" ? "Mean of CH1 × CH2, reading CH2 as a current at 1 V/A." : "");
+      kindNote.hidden = k !== "power";
+      chSel.disabled = k === "power";
+    };
+    kindSel.addEventListener("change", syncNote);
     this.dynamic.push(() => {
       const ms = app.settings.measurements;
       const k = JSON.stringify(ms);
@@ -215,7 +367,7 @@ export class ControlPanel {
             { class: `meas-item c${m.channel}` },
             h("span", { class: "meas-dot" }),
             h("span", { class: "meas-name" }, MEASURE_INFO[m.kind].title),
-            h("span", { class: "meas-ch" }, m.channel === 2 ? "Math" : `CH${m.channel + 1}`),
+            h("span", { class: "meas-ch" }, m.kind === "power" ? "1×2" : m.channel === 2 ? "Math" : `CH${m.channel + 1}`),
             h(
               "button",
               { class: "icon-btn", type: "button", "aria-label": `Remove ${MEASURE_INFO[m.kind].title}`, onclick: () => app.update((s) => s.measurements.splice(i, 1)) },
@@ -226,7 +378,8 @@ export class ControlPanel {
       );
       if (ms.length === 0) list.append(h("li", { class: "meas-empty" }, "No measurements. Pick one below."));
     });
-    return h("div", { class: "ctl-list" }, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), full, stats.el);
+    syncNote();
+    return h("div", { class: "ctl-list" }, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el);
   }
 
   private display(): HTMLElement {
@@ -278,14 +431,15 @@ export class ControlPanel {
       ),
       this.add(stepper(app, "persistence", "Persistence")),
       this.add(toggle("XY mode", () => d().xy, (v) => app.update((s) => (s.display.xy = v)))),
-      this.add(toggle("FFT", () => fft().enabled, (v) => app.update((s) => (s.display.fft.enabled = v)))),
+      this.add(toggle("Zoom window", () => d().zoom.enabled, (v) => app.update((s) => (s.display.zoom.enabled = v)))),
     ]);
-    c.el.append(fftBox.el);
-    this.dynamic.push(() => (fftBox.el.hidden = !fft().enabled));
-    c.el.append(
-      this.add(segmented("Theme", [{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }], () => app.settings.theme, (v) => app.setTheme(v))).el,
-      this.add(stepper(app, "calhz", "Cal output")).el,
-    );
+    const zoomBox = group("sub-list", [this.add(stepper(app, "zoom-factor", "Factor")), this.add(stepper(app, "zoom-center", "Centre"))]);
+    c.el.append(zoomBox.el, this.add(toggle("FFT", () => fft().enabled, (v) => app.update((s) => (s.display.fft.enabled = v)))).el, fftBox.el);
+    this.dynamic.push(() => {
+      fftBox.el.hidden = !fft().enabled;
+      zoomBox.el.hidden = !d().zoom.enabled;
+    });
+    c.el.append(this.add(segmented("Theme", [{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }], () => app.settings.theme, (v) => app.setTheme(v))).el);
     return c.el;
   }
 
@@ -351,5 +505,273 @@ export class ControlPanel {
     }
     return h("div", { class: "ctl-list" }, ...rows);
   }
-}
 
+  private decoders(): HTMLElement {
+    const app = this.app;
+    const lanes = ([0, 1] as const).map((lane) => this.decoderLane(lane));
+    const table = h("button", { class: "btn-small wide", type: "button", onclick: () => this.act("decode-table")?.run() }, "Decoded data…");
+    return h("div", { class: "ctl-list" }, ...lanes, h("div", { class: "ctl-actions" }, table), this.note(() => (app.settings.decoders.some((d) => d.enabled) ? "" : "Two lanes of UART, I²C or SPI under the waveform.")));
+  }
+
+  private decoderLane(lane: 0 | 1): HTMLElement {
+    const app = this.app;
+    const d = () => app.settings.decoders[lane] as DecoderSettings;
+    const upd = (fn: (x: DecoderSettings) => void) => app.update((s) => fn(s.decoders[lane] as DecoderSettings));
+    const chOpts = [
+      { value: 0 as const, label: "CH1" },
+      { value: 1 as const, label: "CH2" },
+    ];
+    const on = this.add(toggle(`Lane ${lane + 1} on`, () => d().enabled, (v) => upd((x) => (x.enabled = v)), { compact: true }));
+    const summary = h("span", { class: "lane-sum" });
+    const head = h("div", { class: "ch-head" }, h("span", { class: "ch-name" }, h("span", { class: "ch-key" }), `Lane ${lane + 1}`), summary, on.el);
+
+    const uart = group("sub-list", [
+      this.add(segmented("Channel", chOpts, () => d().uart.channel, (v) => upd((x) => (x.uart.channel = v)))),
+      this.add(stepper(app, `baud:${lane}`, "Baud rate")),
+      this.add(
+        select("Data bits", ([5, 6, 7, 8, 9] as const).map((b) => ({ value: b, label: `${b} bits` })), () => d().uart.dataBits, (v) => upd((x) => (x.uart.dataBits = v))),
+      ),
+      this.add(
+        segmented(
+          "Parity",
+          [
+            { value: "none", label: "None" },
+            { value: "even", label: "Even" },
+            { value: "odd", label: "Odd" },
+          ],
+          () => d().uart.parity,
+          (v) => upd((x) => (x.uart.parity = v)),
+        ),
+      ),
+      this.add(
+        segmented(
+          "Stop bits",
+          [
+            { value: 1, label: "1" },
+            { value: 1.5, label: "1.5" },
+            { value: 2, label: "2" },
+          ],
+          () => d().uart.stopBits,
+          (v) => upd((x) => (x.uart.stopBits = v)),
+        ),
+      ),
+      this.add(segmented("Idle level", [{ value: "high", label: "High" }, { value: "low", label: "Low (inverted)" }], () => (d().uart.idleLow ? "low" : "high"), (v) => upd((x) => (x.uart.idleLow = v === "low")))),
+    ]);
+    // Two-wire buses: picking one line puts the other on the remaining channel.
+    const i2c = group("sub-list", [
+      this.add(
+        segmented("SCL", chOpts, () => d().i2c.scl, (v) =>
+          upd((x) => {
+            x.i2c.scl = v;
+            x.i2c.sda = v === 0 ? 1 : 0;
+          }),
+        ),
+      ),
+      this.add(
+        segmented("SDA", chOpts, () => d().i2c.sda, (v) =>
+          upd((x) => {
+            x.i2c.sda = v;
+            x.i2c.scl = v === 0 ? 1 : 0;
+          }),
+        ),
+      ),
+    ]);
+    const spi = group(
+      "sub-list",
+      [
+        this.add(
+          segmented("CLK", chOpts, () => d().spi.clk, (v) =>
+            upd((x) => {
+              x.spi.clk = v;
+              x.spi.data = v === 0 ? 1 : 0;
+            }),
+          ),
+        ),
+        this.add(
+          segmented("Data", chOpts, () => d().spi.data, (v) =>
+            upd((x) => {
+              x.spi.data = v;
+              x.spi.clk = v === 0 ? 1 : 0;
+            }),
+          ),
+        ),
+        this.add(segmented("CPOL", [{ value: 0, label: "0 idle low" }, { value: 1, label: "1 idle high" }], () => d().spi.cpol, (v) => upd((x) => (x.spi.cpol = v)))),
+        this.add(segmented("CPHA", [{ value: 0, label: "0 lead" }, { value: 1, label: "1 trail" }], () => d().spi.cpha, (v) => upd((x) => (x.spi.cpha = v)))),
+        this.add(stepper(app, `spibits:${lane}`, "Word bits")),
+        this.add(segmented("Bit order", [{ value: "msb", label: "MSB first" }, { value: "lsb", label: "LSB first" }], () => (d().spi.msbFirst ? "msb" : "lsb"), (v) => upd((x) => (x.spi.msbFirst = v === "msb")))),
+        this.add(stepper(app, `gap:${lane}`, "Word gap")),
+      ],
+      [h("p", { class: "ctl-note" }, "Two channels leave no chip select: a word starts at the first clock edge after an idle gap of at least the word gap.")],
+    );
+    // Logic thresholds per channel the lane reads; Auto = midway between levels.
+    const thr = ([0, 1] as const).map((ch) => {
+      const st = this.add(stepper(app, `thr:${lane}:${ch}`, `CH${ch + 1} threshold`));
+      const auto = this.add(
+        toggle(`Auto CH${ch + 1} threshold`, () => d().threshold[ch] === null, (v) => upd((x) => (x.threshold[ch] = v ? null : -app.settings.channels[ch].offset)), { compact: true }),
+      );
+      const inv = h("p", { class: "ctl-note" }, `Applies to the raw CH${ch + 1} signal: Invert does not change decoding.`);
+      const row = h("div", { class: "thr-row" }, st.el, h("span", { class: "thr-auto" }, "Auto", auto.el), inv);
+      return { ch, row, inv };
+    });
+    const body = group(
+      "ch-body",
+      [
+        this.add(
+          segmented(
+            "Protocol",
+            [
+              { value: "uart", label: "UART" },
+              { value: "i2c", label: "I²C" },
+              { value: "spi", label: "SPI" },
+            ],
+            () => d().kind,
+            (v) => upd((x) => (x.kind = v)),
+          ),
+        ),
+        this.add(
+          segmented(
+            "Show as",
+            [
+              { value: "hex", label: "Hex" },
+              { value: "dec", label: "Dec" },
+              { value: "ascii", label: "ASCII" },
+              { value: "bin", label: "Bin" },
+            ],
+            () => d().format,
+            (v) => upd((x) => (x.format = v)),
+          ),
+        ),
+      ],
+      [uart.el, i2c.el, spi.el, ...thr.map((t) => t.row)],
+    );
+    this.controls.push(uart, i2c, spi);
+    const card = h("div", { class: "ch-card lane-card" }, head, body.el);
+    this.dynamic.push(() => {
+      const x = d();
+      const col = x.kind === "uart" ? x.uart.channel : x.kind === "i2c" ? x.i2c.sda : x.spi.data;
+      card.style.setProperty("--ch", `var(--ch${col + 1})`);
+      toggleClass(card, "off", !x.enabled);
+      setText(summary, x.enabled ? decoderSummary(x).replace(/^(UART|I²C|SPI) /, "") : "");
+      uart.el.hidden = x.kind !== "uart";
+      i2c.el.hidden = x.kind !== "i2c";
+      spi.el.hidden = x.kind !== "spi";
+      const used = x.kind === "uart" ? [x.uart.channel] : [0, 1];
+      for (const t of thr) {
+        t.row.hidden = !used.includes(t.ch);
+        toggleClass(t.row, "auto", x.threshold[t.ch] === null);
+        t.inv.hidden = !app.settings.channels[t.ch].invert;
+      }
+    });
+    return card;
+  }
+
+  private analysis(): HTMLElement {
+    const app = this.app;
+    const a = () => app.settings.analysis;
+    const src3 = [
+      { value: 0 as const, label: "CH1" },
+      { value: 1 as const, label: "CH2" },
+      { value: 2 as const, label: "Math" },
+    ];
+    const src2 = src3.slice(0, 2) as { value: 0 | 1; label: string }[];
+    const hist = group("sub-list", [
+      this.add(segmented("Source", src3, () => a().histogram.source, (v) => app.update((s) => (s.analysis.histogram.source = v)))),
+      this.add(stepper(app, "hbins", "Bins")),
+    ]);
+    const rate = this.add(stepper(app, "eyerate", "Bit rate"));
+    const eye = group("sub-list", [
+      this.add(segmented("Source", src2, () => a().eye.source, (v) => app.update((s) => (s.analysis.eye.source = v)))),
+      this.add(
+        segmented(
+          "Clock",
+          [
+            { value: "auto", label: "Recover" },
+            { value: "set", label: "Set rate" },
+          ],
+          () => (a().eye.bitRate === null ? "auto" : "set"),
+          (v) => app.update((s) => (s.analysis.eye.bitRate = v === "auto" ? null : (app.status.eye?.bitRate ?? 9600))),
+        ),
+      ),
+      rate,
+    ]);
+    const eyeNote = h("p", { class: "ctl-note" });
+    eye.el.append(eyeNote);
+    const readout = h("p", { class: "ctl-note mask-readout" });
+    const copy = h("button", { class: "btn-small", type: "button" });
+    copy.addEventListener("click", () => this.act("mask-from-source")?.run());
+    const reset = h("button", { class: "btn-small", type: "button", title: "Reset the tested / failed counts (Shift+N)", onclick: () => this.act("mask-reset")?.run() }, "Reset counts");
+    const mask = group(
+      "sub-list",
+      [
+        this.add(segmented("Source", src2, () => a().mask.source, (v) => app.update((s) => (s.analysis.mask.source = v)))),
+        this.add(
+          // The engine keeps two reference slots for masks.
+          segmented("Reference", [{ value: 0 as const, label: "R1" }, { value: 1 as const, label: "R2" }], () => a().mask.reference, (v) => app.update((s) => (s.analysis.mask.reference = v))),
+        ),
+        this.add(stepper(app, "mask-ty", "Tolerance V")),
+        this.add(stepper(app, "mask-tx", "Tolerance T")),
+        this.add(toggle("Stop on fail", () => a().mask.stopOnFail, (v) => app.update((s) => (s.analysis.mask.stopOnFail = v)))),
+      ],
+      [h("div", { class: "ctl-actions" }, copy, reset), readout],
+    );
+    const c = group(
+      "ctl-list",
+      [this.add(toggle("Histogram", () => a().histogram.enabled, (v) => app.update((s) => (s.analysis.histogram.enabled = v))))],
+      [hist.el],
+    );
+    c.el.append(
+      this.add(toggle("Eye diagram", () => a().eye.enabled, (v) => app.update((s) => (s.analysis.eye.enabled = v)))).el,
+      eye.el,
+      this.add(toggle("Mask test", () => a().mask.enabled, (v) => app.update((s) => (s.analysis.mask.enabled = v)))).el,
+      mask.el,
+    );
+    this.controls.push(hist, eye, mask);
+    this.dynamic.push(() => {
+      const x = a();
+      hist.el.hidden = !x.histogram.enabled;
+      eye.el.hidden = !x.eye.enabled;
+      mask.el.hidden = !x.mask.enabled;
+      rate.el.hidden = x.eye.bitRate === null;
+      const st = app.status.eye;
+      setText(eyeNote, x.eye.bitRate === null ? (st ? `Recovered ${formatSI(st.bitRate, "b/s", { sig: 4 })}` : "Recovering the bit clock…") : "");
+      eyeNote.hidden = x.eye.bitRate !== null;
+      setText(copy, `Use current ${sourceName(x.mask.source)} as R${x.mask.reference + 1}`);
+      const m = app.maskCounts;
+      const ref = app.view.refs[x.mask.reference];
+      if (!ref) setText(readout, `R${x.mask.reference + 1} is empty: copy a good trace into it to test against.`);
+      else if (!m) setText(readout, "Waiting for records…");
+      else {
+        const pct = m.tested ? (m.failed / m.tested) * 100 : 0;
+        setText(readout, `${m.tested} tested · ${m.failed} failed · ${pct.toFixed(pct >= 10 ? 1 : 2)} %`);
+      }
+      toggleClass(readout, "warn", !!m && m.failed > 0);
+    });
+    return c.el;
+  }
+
+  private calOutput(): HTMLElement {
+    const app = this.app;
+    const presets = [100, 1000, 10000, 100000].map((hz) =>
+      h("button", { class: "btn-small", type: "button", onclick: () => app.update((s) => (s.calOutputHz = hz)) }, formatSI(hz, "Hz", { sig: 3, trim: true })),
+    );
+    return h(
+      "div",
+      { class: "ctl-list" },
+      this.add(stepper(app, "calhz", "Frequency")).el,
+      h("div", { class: "ctl-actions presets" }, ...presets),
+      h("p", { class: "ctl-note" }, "Square wave on the scope's calibration terminal, 32 Hz to 100 kHz. Use 1 kHz to compensate ×10 probes."),
+      h("div", { class: "ctl-actions" }, h("button", { class: "btn-small wide", type: "button", onclick: () => this.act("probe-comp")?.run() }, "Probe compensation…")),
+    );
+  }
+
+  /** A note whose text comes from the settings; hidden when empty. */
+  private note(text: () => string): HTMLElement {
+    const el = h("p", { class: "ctl-note" });
+    this.dynamic.push(() => {
+      const t = text();
+      setText(el, t);
+      el.hidden = !t;
+    });
+    return el;
+  }
+}

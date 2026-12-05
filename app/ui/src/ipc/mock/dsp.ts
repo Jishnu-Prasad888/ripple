@@ -86,6 +86,12 @@ function edgeTime(x: Float32Array, n: number, lo: number, hi: number, rising: bo
 /** Measure one quantity. `dt` = seconds per sample. `other` for phase/delay. */
 export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: number, other?: Float32Array): number | null {
   if (n < 4) return null;
+  if (kind === "power") {
+    if (!other) return null;
+    let p = 0;
+    for (let i = 0; i < n; i++) p += (x[i] as number) * (other[i] as number);
+    return p / n;
+  }
   const L = levels(x, n);
   const amp = L.max - L.min;
   const hyst = amp * 0.05;
@@ -116,6 +122,11 @@ export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: numbe
   }
   // Timing needs a real signal, not noise around a DC level.
   if (amp < 0.04) return null;
+  if (kind === "overshoot" || kind === "preshoot") {
+    const a = L.top - L.base;
+    if (a < 0.04) return null;
+    return Math.max(0, kind === "overshoot" ? ((L.max - L.top) / a) * 100 : ((L.base - L.min) / a) * 100);
+  }
   crossings(x, n, L.mid, hyst, true, rise);
   crossings(x, n, L.mid, hyst, false, fall);
   const period = rise.length >= 2 ? (((rise[rise.length - 1] as number) - (rise[0] as number)) / (rise.length - 1)) * dt : null;
@@ -158,6 +169,60 @@ export function measure(kind: MeasureKind, x: Float32Array, n: number, dt: numbe
     }
   }
   return null;
+}
+
+// ---- tone analysis (THD, SNR, SINAD, ENOB) ----
+
+export interface ToneMetrics {
+  thd: number;
+  snr: number;
+  sinad: number;
+  enob: number;
+}
+
+const ffts = new Map<number, { fft: Fft; out: Float32Array }>();
+
+/**
+ * Single-tone analysis of `x[0..n)`: the largest non-DC peak is the
+ * fundamental, harmonics 2..10 are distortion, everything else is noise.
+ * Ratios of window-summed powers, so the window gain cancels.
+ */
+export function toneMetrics(x: Float32Array, n: number): ToneMetrics | null {
+  let size = 256;
+  while (size * 2 <= n) size *= 2;
+  if (n < 256) return null;
+  let f = ffts.get(size);
+  if (!f) {
+    f = { fft: new Fft(size), out: new Float32Array(size / 2) };
+    ffts.set(size, f);
+  }
+  f.fft.run(x, "blackman", f.out);
+  const P = f.fft.power;
+  const half = size / 2;
+  const lobe = 4;
+  let kf = lobe + 1;
+  for (let k = lobe + 1; k < half; k++) if ((P[k] as number) > (P[kf] as number)) kf = k;
+  const band = (c: number) => {
+    let sum = 0;
+    for (let k = Math.max(lobe + 1, c - lobe); k <= Math.min(half - 1, c + lobe); k++) sum += P[k] as number;
+    return sum;
+  };
+  const fund = band(kf);
+  let harm = 0;
+  const used = new Set<number>();
+  for (let k = kf - lobe; k <= kf + lobe; k++) used.add(k);
+  for (let h = 2; h <= 10 && h * kf + lobe < half; h++) {
+    harm += band(h * kf);
+    for (let k = h * kf - lobe; k <= h * kf + lobe; k++) used.add(k);
+  }
+  let noise = 0;
+  for (let k = lobe + 1; k < half; k++) if (!used.has(k)) noise += P[k] as number;
+  // Noise bins hidden under the tones: extrapolate from the mean noise bin.
+  const free = half - lobe - 1 - used.size;
+  if (free > 0) noise *= (half - lobe - 1) / free;
+  if (!(fund > 0) || !(noise > 0)) return null;
+  const sinad = 10 * Math.log10(fund / (noise + harm));
+  return { thd: Math.sqrt(harm / fund) * 100, snr: 10 * Math.log10(fund / noise), sinad, enob: (sinad - 1.76) / 6.02 };
 }
 
 // ---- FFT ----

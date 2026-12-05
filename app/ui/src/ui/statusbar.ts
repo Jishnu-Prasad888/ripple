@@ -3,7 +3,8 @@
 import { zoomWording } from "../ipc/defaults";
 import type { Badge, RunState } from "../ipc/types";
 import type { App } from "../state/app";
-import { formatPoints, formatRate, formatSI } from "../util/si";
+import { triggerModeText, triggerSummary } from "../state/describe";
+import { formatBytes, formatPoints, formatRate } from "../util/si";
 import type { Action } from "./actions";
 import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
 
@@ -41,6 +42,8 @@ export class StatusBar {
   private record: HTMLElement;
   private trig: HTMLElement;
   private history: HTMLElement;
+  private rec: HTMLButtonElement;
+  private recText: HTMLElement;
   private badges: HTMLElement;
   private source: HTMLElement;
   private sourceDot: HTMLElement;
@@ -86,6 +89,14 @@ export class StatusBar {
     this.record = record;
     this.trig = trig;
     this.history = h("div", { class: "sb-history", hidden: true }, icon(ICONS.history, 14), h("span", { class: "sb-v" }));
+    this.recText = h("span", { class: "sb-rec-text" });
+    this.rec = h(
+      "button",
+      { class: "sb-rec", type: "button", hidden: true, title: "Data logger recording: open the logger (Shift+L)", onclick: run("logger") },
+      h("span", { class: "sb-rec-dot" }),
+      h("span", { class: "sb-rec-label" }, "REC"),
+      this.recText,
+    );
     this.badges = h("div", { class: "sb-badges", "aria-live": "polite" });
     this.badgeCount = h("span", { class: "sb-chip-n" });
     this.badgeChip = h(
@@ -106,6 +117,7 @@ export class StatusBar {
       this.state,
       h("div", { class: "sb-transport" }, this.runBtn, single, this.pauseBtn, auto),
       h("div", { class: "sb-facts" }, rateEl, recEl, trigEl, this.history),
+      this.rec,
       this.badges,
       this.badgeChip,
       h("div", { class: "sb-spacer" }),
@@ -115,6 +127,7 @@ export class StatusBar {
         "div",
         { class: "sb-tools" },
         btn("screenshot", "Screenshot", ICONS.camera),
+        btn("export-svg", "Export SVG", ICONS.vector),
         btn("save", "Save capture", ICONS.save),
         btn("open", "Open capture", ICONS.open),
         h("button", { class: "sb-btn sb-palette", type: "button", title: "Command palette (Ctrl+K)", onclick: run("palette") }, icon(ICONS.search, 14), h("kbd", {}, "Ctrl K")),
@@ -244,7 +257,15 @@ export class StatusBar {
     setText(this.rate, st.sampleRate ? formatRate(st.sampleRate) : "—");
     setText(this.record, st.recordLength ? `${formatPoints(st.recordLength)}` : "—");
     const t = s.trigger;
-    setText(this.trig, `CH${t.source + 1} ${t.edge === "rising" ? "↑" : "↓"} ${formatSI(t.level, "V", { sig: 3 })} · ${t.mode === "auto" ? "Auto" : t.mode === "normal" ? "Normal" : "Single"}`);
+    setText(this.trig, `${triggerSummary(s)} · ${triggerModeText(s)}`);
+    void t;
+
+    const lg = st.logger ?? null;
+    this.rec.hidden = !lg;
+    if (lg) {
+      setText(this.recText, `${formatBytes(lg.bytes)} · ${formatElapsed(lg.seconds)}`);
+      this.rec.title = `Recording to ${lg.path}\nOpen the logger (Shift+L)`;
+    }
 
     const hi = st.history.index;
     this.history.hidden = !(st.state === "paused" && st.history.count > 0);
@@ -256,7 +277,8 @@ export class StatusBar {
     const extra: Badge[] = [];
     if (st.perf.lostBlocks > 0 && !st.messages.some((m) => m.code === "lost-samples"))
       extra.push({ level: "error", code: "lost-samples", text: `${st.perf.lostBlocks} blocks lost` });
-    const all = [...st.messages.filter((m) => m.code !== "file-replay"), ...extra].map((b) => this.describe(b));
+    // The REC indicator stands in for the logger badge.
+    const all = [...st.messages.filter((m) => m.code !== "file-replay" && !(m.code === "logger" && st.logger)), ...extra].map((b) => this.describe(b));
     const key = all.map((b) => `${b.level}:${b.code}:${b.text}`).join("|");
     if (key !== this.badgeKey) {
       this.badgeKey = key;
@@ -299,9 +321,27 @@ function badgeLabel(b: Badge): string {
       return "Uncalibrated";
     case "rate-limited":
       return "Rate capped";
+    case "ets":
+      // The engine says how filled the phase bins are; show it while filling.
+      return [b.text.match(/ETS ×\d+/)?.[0] ?? "ETS", b.text.match(/\d+\s*%/)?.[0]].filter(Boolean).join(" ");
+    case "mask-fail":
+      return "Mask fail";
+    case "decode-error":
+      return "Decode error";
     default:
       return b.text.length > 28 ? `${b.text.slice(0, 27)}…` : b.text;
   }
+}
+
+/** "12 s", "4:05", "1:02:03". */
+export function formatElapsed(sec: number): string {
+  const t = Math.max(0, Math.floor(sec));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = t % 60;
+  if (h) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  if (m) return `${m}:${String(s).padStart(2, "0")}`;
+  return `${s} s`;
 }
 
 function brandMark(): SVGSVGElement {

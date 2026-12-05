@@ -2,6 +2,7 @@
 
 import type { CaptureInfo, ExportFormat } from "../ipc/types";
 import type { App } from "../state/app";
+import { thumbnailPath } from "../state/tools";
 import { formatPoints, formatRate } from "../util/si";
 import { h, icon, ICONS } from "./dom";
 import { Sheet } from "./sheet";
@@ -99,6 +100,33 @@ export async function exportFlow(app: App, fmt: ExportFormat): Promise<void> {
   if (ok) app.toast(`Exported ${path.split(/[\\/]/).pop()}`, "ok");
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** Sparkline of the capture's channels from its stored thumbnail; empty box when the file has none. */
+function thumbnail(c: CaptureInfo): SVGSVGElement {
+  const w = 96;
+  const ht = 34;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "cap-thumb");
+  svg.setAttribute("viewBox", `0 0 ${w} ${ht}`);
+  svg.setAttribute("width", String(w));
+  svg.setAttribute("height", String(ht));
+  svg.setAttribute("aria-hidden", "true");
+  const th = (c.thumbnail ?? []).slice(0, 2);
+  // Fit the codes actually used, so small signals still read.
+  let lo = 255;
+  let hi = 0;
+  for (const t of th) for (const v of [...t.min, ...t.max]) ((lo = Math.min(lo, v)), (hi = Math.max(hi, v)));
+  const pad = Math.max(4, (hi - lo) * 0.1);
+  th.forEach((t, i) => {
+    const p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", thumbnailPath(t, w, ht, hi > lo ? [lo - pad, hi + pad] : [0, 255]));
+    p.setAttribute("class", `ch${i + 1}`);
+    svg.append(p);
+  });
+  return svg;
+}
+
 export class CapturesBrowser {
   private sheet: Sheet;
   private list: HTMLElement;
@@ -147,6 +175,7 @@ export class CapturesBrowser {
           h(
             "button",
             { class: "cap-open", type: "button", title: c.path },
+            thumbnail(c),
             h("span", { class: "cap-when" }, when),
             h("span", { class: "cap-note" }, c.note || c.name),
             h(
