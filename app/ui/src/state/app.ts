@@ -6,7 +6,7 @@
 // replaces the local copy unless the user has changed something since.
 
 import type { Backend } from "../ipc/backend";
-import { cloneSettings, defaultSettings, emptyStatus } from "../ipc/defaults";
+import { cloneSettings, defaultSettings, emptyStatus, withDefaults } from "../ipc/defaults";
 import { decodeFrame, type Frame } from "../ipc/frame";
 import { REF_SLOTS, type RunAction, type Settings, type Status, type Theme } from "../ipc/types";
 import { palette, applyThemeCss, type Palette } from "../render/theme";
@@ -91,7 +91,7 @@ export class App {
   async start(): Promise<void> {
     applyThemeCss(this.palette);
     try {
-      const s = await this.backend.getSettings();
+      const s = withDefaults(await this.backend.getSettings());
       const columns = this.settings.display.columns;
       this.settings = s;
       // The UI owns the plot width; keep ours if it is already measured.
@@ -150,7 +150,7 @@ export class App {
     this.inflight = true;
     const rev = this.localRev;
     try {
-      const res = await this.backend.applySettings(cloneSettings(this.settings));
+      const res = withDefaults(await this.backend.applySettings(cloneSettings(this.settings)));
       if (rev === this.localRev) {
         // Frontend-only fields are ours.
         res.theme = this.settings.theme;
@@ -170,7 +170,8 @@ export class App {
   }
 
   /** Replace settings wholesale with a backend result (autoset). */
-  replaceSettings(s: Settings): void {
+  replaceSettings(raw: Settings): void {
+    const s = withDefaults(raw);
     s.theme = this.settings.theme;
     s.display.columns = this.settings.display.columns;
     this.settings = s;

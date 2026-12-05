@@ -118,6 +118,90 @@ export function findSection(f: Frame, kind: number, channel: number): FrameSecti
   return undefined;
 }
 
+// ---- v2 section payloads (docs/IPC.md, "Binary frames") ----
+// Views are offsets into `Frame.data`; nothing is copied. Each returns null
+// when the payload does not match its declared shape.
+
+/** Section 8: `[t_start, t_step, min[columns], max[columns]]`. */
+export interface ZoomTraceView {
+  tStart: number;
+  tStep: number;
+  columns: number;
+  /** Index of min[0] in Frame.data; max[0] is at offset + columns. */
+  offset: number;
+}
+
+export function zoomTraceView(f: Frame, s: FrameSection): ZoomTraceView | null {
+  if (s.count < 6 || (s.count - 2) % 2 !== 0) return null;
+  return { tStart: f.data[s.offset] as number, tStep: f.data[s.offset + 1] as number, columns: (s.count - 2) / 2, offset: s.offset + 2 };
+}
+
+/** Section 6: `[v0, dv, n0, n1, …]`. */
+export interface HistogramView {
+  v0: number;
+  dv: number;
+  bins: number;
+  offset: number;
+}
+
+export function histogramView(f: Frame, s: FrameSection): HistogramView | null {
+  if (s.count < 3) return null;
+  const dv = f.data[s.offset + 1] as number;
+  if (!(dv > 0)) return null;
+  return { v0: f.data[s.offset] as number, dv, bins: s.count - 2, offset: s.offset + 2 };
+}
+
+/** Section 7: `[w, h, t0, dt, v0, dv, c0, c1, …]`, row-major, row 0 = lowest voltage. */
+export interface DensityView {
+  w: number;
+  h: number;
+  t0: number;
+  dt: number;
+  v0: number;
+  dv: number;
+  offset: number;
+}
+
+export function densityView(f: Frame, s: FrameSection): DensityView | null {
+  if (s.count < 6) return null;
+  const d = f.data;
+  const w = d[s.offset] as number;
+  const h = d[s.offset + 1] as number;
+  if (!(w >= 1 && h >= 1) || !Number.isInteger(w) || !Number.isInteger(h) || s.count !== 6 + w * h) return null;
+  return { w, h, t0: d[s.offset + 2] as number, dt: d[s.offset + 3] as number, v0: d[s.offset + 4] as number, dv: d[s.offset + 5] as number, offset: s.offset + 6 };
+}
+
+/** One decoder item (section 5 tuple). Times are seconds from the trigger. */
+export interface Annotation {
+  t0: number;
+  t1: number;
+  code: number;
+  value: number;
+}
+
+/** Number of `[t0, t1, code, value]` tuples in an annotations section (0 if malformed). */
+export function annotationCount(s: FrameSection): number {
+  return s.count % 4 === 0 ? s.count / 4 : 0;
+}
+
+/** Copy item `i` of an annotations section into `out` (no allocation). */
+export function annotationAt(f: Frame, s: FrameSection, i: number, out: Annotation): Annotation {
+  const o = s.offset + i * 4;
+  out.t0 = f.data[o] as number;
+  out.t1 = f.data[o + 1] as number;
+  out.code = Math.round(f.data[o + 2] as number);
+  out.value = Math.round(f.data[o + 3] as number);
+  return out;
+}
+
+/** All items of an annotations section as objects (for tables, not the draw path). */
+export function readAnnotations(f: Frame, s: FrameSection): Annotation[] {
+  const n = annotationCount(s);
+  const out: Annotation[] = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = annotationAt(f, s, i, { t0: 0, t1: 0, code: 0, value: 0 });
+  return out;
+}
+
 export interface FrameHeaderInit {
   flags: number;
   seq: number;

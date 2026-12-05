@@ -81,7 +81,7 @@ export function normaliseSettings(input: Settings): Settings {
   s.timebase.delay = Math.max(-1000 * s.timebase.secPerDiv, Math.min(1000 * s.timebase.secPerDiv, s.timebase.delay || 0));
   const t = s.trigger;
   t.position = Math.min(1, Math.max(0, t.position));
-  const src = s.channels[t.source];
+  const src = s.channels[t.source === 2 ? s.math.a : t.source];
   const lim = 5 * src.probe;
   t.level = Math.min(lim, Math.max(-lim, t.level));
   t.hysteresis = Math.min(lim, Math.max(0, t.hysteresis));

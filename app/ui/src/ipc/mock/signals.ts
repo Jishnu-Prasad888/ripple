@@ -93,7 +93,7 @@ export class SignalModel {
 
   /** Next crossing of the trigger source after `t0` (absolute), or null. */
   findTrigger(s: Settings, t0: number): number | null {
-    const src = s.trigger.source;
+    const src = s.trigger.source === 2 ? s.math.a : s.trigger.source;
     const cs = s.channels[src];
     const sign = cs.invert ? -1 : 1;
     const f = (t: number) => sign * this.clean(src, t, cs);
