@@ -36,6 +36,13 @@ by lock-free buffers.
   channel → engine, never through the sample path.
 ```
 
+While the data logger records, the processing thread also copies every raw
+block into a fixed pool of buffers for a **logger thread** that compresses
+and writes them (`ripple-engine/src/logger.rs`); a full pool stops the
+logger, never acquisition. The Bode plot runs as a capture task in the
+processing thread and drives the sound card through the `ToneOutput` trait
+(the app implements it with `cpal` on its own audio thread).
+
 ## Crates
 
 | Crate | Role | Depends on |
