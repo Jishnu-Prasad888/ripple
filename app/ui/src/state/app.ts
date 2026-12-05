@@ -9,7 +9,8 @@ import { SigrokStore } from "./sigrok";
 import type { Backend } from "../ipc/backend";
 import { cloneSettings, defaultSettings, emptyStatus, withDefaults } from "../ipc/defaults";
 import { decodeFrame, type Frame } from "../ipc/frame";
-import { REF_SLOTS, type RunAction, type Settings, type Status, type Theme } from "../ipc/types";
+import { REF_SLOTS, type AppEvent, type RunAction, type Settings, type Status, type Theme } from "../ipc/types";
+import { beep } from "../util/beep";
 import { palette, applyThemeCss, type Palette } from "../render/theme";
 import { Extras } from "./extras";
 import type { ViewState } from "./view";
@@ -130,8 +131,24 @@ export class App {
     await this.backend.subscribe(
       (buf) => this.onFrame(buf),
       (st) => this.onStatus(st),
+      (e) => this.onEvent(e),
     );
     this.sendSoon();
+  }
+
+  /** Listeners for event actions (the automation sheet counts them). */
+  readonly actionListeners = new Set<(e: Extract<AppEvent, { kind: "action" }>) => void>();
+
+  private onEvent(e: AppEvent): void {
+    if (e.kind === "settings") {
+      // A remote client changed the scope: show it (undoable like any change).
+      this.replaceSettings(e.settings);
+      return;
+    }
+    if (e.beep) beep();
+    if (e.error) this.toast(`Event action: ${e.error}`, "error");
+    else if (e.saved) this.toast(`Saved ${e.saved.split(/[\\/]/).pop()} on ${e.event === "trigger" ? "trigger" : "mask failure"}`, "info");
+    for (const l of this.actionListeners) l(e);
   }
 
   private onFrame(buf: ArrayBuffer): void {
