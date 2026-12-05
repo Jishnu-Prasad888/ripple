@@ -57,6 +57,7 @@ export function defaultSettings(): Settings {
     ],
     measureStats: false,
     measureGate: { mode: "screen", t0: -1e-4, t1: 1e-4 },
+    search: { enabled: false, kind: "edge", source: 0, edge: "rising", level: 0, level2: 1, width: 1e-6 },
     calOutputHz: 1000,
     theme: "dark",
     decoders: [defaultDecoder(), defaultDecoder()],

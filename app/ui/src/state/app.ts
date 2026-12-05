@@ -75,6 +75,8 @@ export class App {
       panelOpen: loadPref("panelOpen", true),
       collapsed: loadPref<Record<string, boolean>>("collapsed", {}),
       panelTab: loadPref("panelTab", "vertical"),
+      searchMarks: [],
+      searchCurrent: -1,
       refs: new Array(REF_SLOTS).fill(null),
       dragging: null,
     };

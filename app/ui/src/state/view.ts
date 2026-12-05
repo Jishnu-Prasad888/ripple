@@ -32,6 +32,9 @@ export interface ViewState {
   collapsed: Record<string, boolean>;
   /** Page shown in the control panel (see ui/panel.ts PANEL_TABS). */
   panelTab: string;
+  /** Search hit times (s from trigger) to mark on the plot, and the current one. */
+  searchMarks: number[];
+  searchCurrent: number;
   refs: (RefInfo | null)[];
   /** Live drag feedback (draw a level line while dragging the trigger marker). */
   dragging: null | "trigger-level" | "trigger-pos" | "offset" | "delay" | "cursor" | "zoom-move" | "zoom-edge";

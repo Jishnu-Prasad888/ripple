@@ -58,6 +58,7 @@ Then `section_count` sections, each: `kind` u8, `channel` u8, `flags` u16,
 | 6 | Histogram | `[v0, dv, n0, n1, …]`: bin `i` counts samples in `[v0 + i·dv, v0 + (i+1)·dv)` |
 | 7 | Density | eye diagram: `[w, h, t0, dt, v0, dv, c0, c1, …]`, `w·h` counts, row-major, row 0 = lowest voltage |
 | 8 | ZoomTrace | zoom window trace: `[t_start, t_step, min[columns], max[columns]]` |
+| 10 | SearchHits | v3, when `search.enabled`: triples `[t, width, dir]` over the whole valid record (not just the screen), at most 2000: seconds from the trigger, pulse width in seconds (0 for edges), 1 = rising edge or positive pulse. Flag bit0 = more hits than sent. Channel = source |
 | 9 | PeriodHistogram | v3, when `analysis.jitter.enabled`: `[p0, dp, mean, rms, n0, n1, …]`; bin `i` counts single periods (s) in `[p0 + i·dp, p0 + (i+1)·dp)`; `mean` and `rms` over every period in the measurement gate. Channel = source |
 
 Channels: 0 = CH1, 1 = CH2, 2 = MATH, 3 + n = reference n (n < 4),
@@ -169,6 +170,13 @@ interface Settings {
   measureStats: boolean;
   measureGate: { mode: "screen" | "cursors" | "zoom";   // v3; default "screen"
                  t0: number; t1: number };              // s from trigger, ±1e4, for "cursors"
+  search: { enabled: boolean;                           // v3: hits in section 10
+            kind: "edge" | "runt" | "glitch";
+            source: 0 | 1 | 2;
+            edge: "rising" | "falling" | "either";      // for "edge"
+            level: number;     // V: edge/glitch level, runt lower threshold (hysteresis 0.1 div)
+            level2: number;    // V: runt upper threshold
+            width: number };   // s, 1e-9..1e3: glitches are pulses narrower than this
   calOutputHz: number;            // 32..100000
   theme: "dark" | "light";        // frontend only
 }

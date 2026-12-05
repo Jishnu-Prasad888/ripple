@@ -5,8 +5,8 @@
 use crate::capture::Record;
 use crate::decoding::{self, DecoderSpec, Lane};
 use crate::settings::{
-    AcqMode, ChannelSettings, CouplingSel, DIVS_X, FftScale, GateMode, MeasureKind, Settings,
-    WindowSel,
+    AcqMode, ChannelSettings, CouplingSel, DIVS_X, FftScale, GateMode, MeasureKind, SearchEdge,
+    SearchKind, Settings, WindowSel,
 };
 use crate::status::{MeasureStats, MeasurementValue};
 use ripple_core::calibration::{Calibration, VoltLut};
@@ -19,6 +19,7 @@ use ripple_dsp::fft::{Averaging, Spectrum};
 use ripple_dsp::formula::Formula;
 use ripple_dsp::math::{self, FilterOrder, MathConfig, MathOp, WaveformAverager};
 use ripple_dsp::measure::{self, Analysis, Stats};
+use ripple_dsp::search;
 use ripple_dsp::xy::xy_decimate;
 
 /// Most points sent for XY mode.
@@ -93,6 +94,9 @@ pub struct FrameInfo {
     pub ets_factor: Option<usize>,
 }
 
+/// Most search hits sent per frame (section 10).
+pub const MAX_SEARCH_HITS: usize = 2000;
+
 pub struct Renderer {
     writer: FrameWriter,
     min: [Vec<f32>; 5],
@@ -122,6 +126,7 @@ pub struct Renderer {
     hist: Vec<u32>,
     hist_out: Vec<f32>,
     periods: Vec<f64>,
+    hits: Vec<search::Hit>,
     eye: Option<((usize, u8, u32, u32), EyeDiagram)>,
     eye_out: Vec<f32>,
     eye_bit_rate: Option<f64>,
@@ -170,6 +175,7 @@ impl Renderer {
             hist: Vec::new(),
             hist_out: Vec::new(),
             periods: Vec::new(),
+            hits: Vec::new(),
             eye: None,
             eye_out: Vec::new(),
             eye_bit_rate: None,
@@ -585,6 +591,7 @@ impl Renderer {
         if measure_now {
             self.render_histogram(rec, cal, settings, &view);
             self.render_period_histogram(rec, cal, settings, &view);
+            self.render_search(rec, cal, settings, &view);
             self.render_eye(rec, cal, settings, &view, columns);
         }
         if !settings.analysis.eye.enabled {
@@ -905,6 +912,63 @@ impl Renderer {
             SectionKind::PeriodHistogram,
             src as u8,
             0,
+            &[&self.hist_out],
+        );
+    }
+
+    /// Search the whole valid record and send the hits (section 10).
+    fn render_search(&mut self, rec: &Record, cal: &Calibration, settings: &Settings, view: &View) {
+        let q = settings.search;
+        if !q.enabled {
+            return;
+        }
+        let src = usize::from(q.source.min(2));
+        let vf = rec.valid_from;
+        let data: &[f32] = if src == 2 {
+            if !settings.math.enabled || self.math.len() != rec.len() {
+                return;
+            }
+            &self.math[vf.min(rec.len())..]
+        } else {
+            if src >= rec.channels {
+                return;
+            }
+            self.ensure_volts(rec, cal, settings, src);
+            &self.volts[src][vf.min(rec.len())..]
+        };
+        let (vpd, _) = Self::scale_of(settings, src);
+        let hyst = (0.1 * vpd) as f32;
+        let query = match q.kind {
+            SearchKind::Edge => search::Query::Edge {
+                level: q.level as f32,
+                hyst,
+                rising: q.edge != SearchEdge::Falling,
+                falling: q.edge != SearchEdge::Rising,
+            },
+            SearchKind::Runt => search::Query::Runt {
+                lo: q.level as f32,
+                hi: q.level2 as f32,
+            },
+            SearchKind::Glitch => search::Query::Glitch {
+                level: q.level as f32,
+                hyst,
+                width: q.width / view.dt,
+            },
+        };
+        let more = search::search(data, query, MAX_SEARCH_HITS, &mut self.hits);
+        self.hist_out.clear();
+        for h in &self.hits {
+            let t = (h.at + vf as f64 - view.trigger_index) * view.dt;
+            self.hist_out.extend_from_slice(&[
+                t as f32,
+                (h.width * view.dt) as f32,
+                f32::from(u8::from(h.rising)),
+            ]);
+        }
+        self.writer.section(
+            SectionKind::SearchHits,
+            src as u8,
+            u16::from(more),
             &[&self.hist_out],
         );
     }
@@ -1270,6 +1334,30 @@ mod tests {
         assert!((mean - 1e-3).abs() < 1e-6, "{mean}");
         let counts: f32 = h.values[4..].iter().sum();
         assert!(counts >= 8.0, "{counts}"); // ten periods on screen
+    }
+
+    #[test]
+    fn search_hits_cover_the_whole_record() {
+        let mut s = Settings::default();
+        s.timebase.sec_per_div = 1e-4; // 1 ms on screen of a 10 ms record
+        s.display.columns = 500;
+        s.search.enabled = true;
+        s.search.level = 0.0;
+        let rec = sine_record(1000.0, 4.0, 1_000_000, 10_000 + 2 * MARGIN + 1);
+        let mut r = Renderer::new();
+        let (bytes, _) = r.render(&rec, &Calibration::default(), &s, 0, true);
+        let (_, sections) = frame::decode(bytes).unwrap();
+        let h = sections
+            .iter()
+            .find(|x| x.kind == SectionKind::SearchHits as u8)
+            .unwrap();
+        let ts: Vec<f32> = h.values.chunks(3).map(|c| c[0]).collect();
+        // Rising zero crossings of a 1 kHz sine, 1 ms apart, across ±5 ms.
+        assert!(ts.len() >= 9, "{ts:?}");
+        assert!(ts.windows(2).all(|w| ((w[1] - w[0]) - 1e-3).abs() < 2e-6));
+        assert!(h.values.chunks(3).all(|c| c[1] == 0.0 && c[2] == 1.0));
+        // The screen is ±0.5 ms; hits come from the whole record.
+        assert!(ts[0] < -4e-3 && ts[ts.len() - 1] > 4e-3, "{ts:?}");
     }
 
     #[test]

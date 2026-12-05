@@ -373,6 +373,22 @@ export interface MeasureGate {
   t1: number;
 }
 
+export type SearchKind = "edge" | "runt" | "glitch";
+
+/** Event search over the whole record (v3); hits arrive as frame section 10. */
+export interface SearchSettings {
+  enabled: boolean;
+  kind: SearchKind;
+  source: MeasureChannel;
+  edge: "rising" | "falling" | "either";
+  /** Volts: edge/glitch level, or the runt's lower threshold. */
+  level: number;
+  /** Volts: the runt's upper threshold. */
+  level2: number;
+  /** Seconds: glitches are pulses narrower than this. */
+  width: number;
+}
+
 export interface Settings {
   channels: [ChannelSettings, ChannelSettings];
   timebase: { secPerDiv: number; delay: number };
@@ -384,6 +400,7 @@ export interface Settings {
   measureStats: boolean;
   /** Where measurements look (v3): whole screen, between t0 and t1 (s from trigger), or the zoom window. */
   measureGate: MeasureGate;
+  search: SearchSettings;
   calOutputHz: number;
   theme: Theme;
   decoders: [DecoderSettings, DecoderSettings];
@@ -461,6 +478,7 @@ export const SectionKind = {
   ZoomTrace: 8,
   // v3
   PeriodHistogram: 9,
+  SearchHits: 10,
 } as const;
 export type SectionKindValue = (typeof SectionKind)[keyof typeof SectionKind];
 

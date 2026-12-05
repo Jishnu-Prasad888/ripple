@@ -31,6 +31,8 @@ export interface UiHooks {
   openJitter(): void;
   openTrend(): void;
   openSpectrogram(): void;
+  openSearch(): void;
+  searchStep(dir: 1 | -1): void;
 }
 
 export interface Action {
@@ -227,6 +229,9 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "bode", title: "Bode plot", group: "Analysis", keys: ["B"], run: () => ui.openBode() },
     { id: "jitter", title: "Jitter: timing histogram of single periods", group: "Analysis", keys: ["J"], run: () => ui.openJitter() },
     { id: "trend", title: "Trend of a measurement over time", group: "Analysis", keys: ["N"], run: () => ui.openTrend() },
+    { id: "search", title: "Search: edges, runts, glitches, decoded bytes", group: "Analysis", keys: ["Ctrl+F"], run: () => ui.openSearch() },
+    { id: "search-next", title: "Next search hit", group: "Analysis", keys: ["."], run: () => ui.searchStep(1) },
+    { id: "search-prev", title: "Previous search hit", group: "Analysis", keys: [","], run: () => ui.searchStep(-1) },
     { id: "spectrogram", title: "Spectrogram (FFT waterfall)", group: "Analysis", keys: ["W"], run: () => ui.openSpectrogram() },
     { id: "probe-comp", title: "Probe compensation helper", group: "Analysis", keys: ["P"], run: () => ui.openProbeComp() },
     { id: "cal-output", title: "Calibration output settings", group: "Analysis", keys: ["G"], run: () => ui.revealSection("calout") },
@@ -408,6 +413,9 @@ const KEY_MAP: Record<string, string> = {
   j: "jitter",
   n: "trend",
   w: "spectrogram",
+  "ctrl+f": "search",
+  ".": "search-next",
+  ",": "search-prev",
   p: "probe-comp",
   g: "cal-output",
   "shift+l": "logger",
