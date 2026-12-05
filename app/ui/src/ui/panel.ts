@@ -326,6 +326,7 @@ export class ControlPanel {
       b.el.hidden = !(op === "add" || op === "sub" || op === "mul" || op === "div");
       cutoff.el.hidden = !(op === "lowpass" || op === "highpass");
       setText(label, m().enabled ? mathLabel(app.settings) : "Off. Combine or filter the channels.");
+      toggleClass(label, "off", !m().enabled);
     });
     return c.el;
   }

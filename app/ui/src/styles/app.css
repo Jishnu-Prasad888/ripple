@@ -1022,6 +1022,11 @@ kbd {
   color: var(--math);
 }
 
+.math-label.off {
+  font-family: var(--ui);
+  color: var(--text-faint);
+}
+
 .panel-footer {
   display: flex;
   flex-wrap: wrap;
