@@ -35,8 +35,12 @@ describe("App start-up", () => {
       subscribe: async () => {},
     } as unknown as Backend;
     const app = new App(b);
+    app.holdSends();
+    app.setColumns(1234); // the plot is measured before start() is even called
+    await tick();
+    expect(applied).toHaveLength(0);
     const started = app.start();
-    app.setColumns(1234); // the plot is measured before the settings arrive
+    app.setColumns(1234);
     await tick();
     expect(applied).toHaveLength(0);
     release(saved);

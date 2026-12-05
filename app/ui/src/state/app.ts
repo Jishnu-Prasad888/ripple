@@ -93,8 +93,13 @@ export class App {
     for (const fn of this.toastListeners) fn({ text, level });
   }
 
-  /** True while start() reads the engine's saved settings. */
+  /** True until start() has read the engine's saved settings. */
   private loading = false;
+
+  /** Hold settings changes locally until start() completes. */
+  holdSends(): void {
+    this.loading = true;
+  }
 
   async start(): Promise<void> {
     this.loading = true;

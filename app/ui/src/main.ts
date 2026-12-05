@@ -32,6 +32,9 @@ async function main(): Promise<void> {
   if (!root) return;
   const backend = await createBackend();
   const app = new App(backend);
+  // The plot is measured while the page is still being built; hold every
+  // settings change until start() has read the engine's saved settings.
+  app.holdSends();
   installToasts(app);
 
   const scope = new ScopeView(app);
