@@ -241,8 +241,14 @@ impl Default for Settings {
     fn default() -> Self {
         // Both channels start on a native range (1 V/div on x1), CH1 above
         // and CH2 below the centre line.
-        let ch1 = ChannelSettings { offset: 2.0, ..ChannelSettings::default() };
-        let ch2 = ChannelSettings { offset: -2.0, ..ChannelSettings::default() };
+        let ch1 = ChannelSettings {
+            offset: 2.0,
+            ..ChannelSettings::default()
+        };
+        let ch2 = ChannelSettings {
+            offset: -2.0,
+            ..ChannelSettings::default()
+        };
         Settings {
             channels: [ch1, ch2],
             timebase: Timebase::default(),
