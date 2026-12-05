@@ -7,7 +7,8 @@ import { formatPoints, formatRate } from "../util/si";
 import { h, icon, ICONS } from "./dom";
 import { Sheet } from "./sheet";
 
-function stamp(d = new Date()): string {
+/** Local timestamp for file names, e.g. `2026-12-05_22-41-07`. */
+export function stamp(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
@@ -139,11 +140,12 @@ export class CapturesBrowser {
     this.filter.addEventListener("input", () => this.render());
     this.list = h("ul", { class: "cap-list" });
     const openFile = h("button", { class: "btn-ghost", type: "button", onclick: () => void openCaptureFlow(app) }, icon(ICONS.open, 14), "Open file…");
-    const exp = (fmt: ExportFormat) => h("button", { class: "btn-small", type: "button", onclick: () => void exportFlow(app, fmt) }, fmt.toUpperCase());
+    const TITLES: Partial<Record<ExportFormat, string>> = { sr: "sigrok session: opens in PulseView", vcd: "Value Change Dump: opens in GTKWave" };
+    const exp = (fmt: ExportFormat) => h("button", { class: "btn-small", type: "button", title: TITLES[fmt] ?? "", onclick: () => void exportFlow(app, fmt) }, fmt === "sr" ? ".sr" : fmt.toUpperCase());
     this.sheet.body.append(
       h("div", { class: "cap-tools" }, this.filter, openFile),
       this.list,
-      h("div", { class: "cap-export" }, h("span", { class: "sheet-hint" }, "Export the current record as"), exp("csv"), exp("npy"), exp("wav")),
+      h("div", { class: "cap-export" }, h("span", { class: "sheet-hint" }, "Export the current record as"), exp("csv"), exp("npy"), exp("wav"), exp("sr"), exp("vcd")),
     );
   }
 
