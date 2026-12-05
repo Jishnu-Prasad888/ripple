@@ -7,6 +7,7 @@
 
 pub mod calibration;
 pub mod device;
+pub mod frame;
 pub mod hw;
 pub mod stream;
 pub mod trigger;
