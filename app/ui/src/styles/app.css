@@ -521,9 +521,30 @@ kbd {
 
 .ms-row {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--n, 8), minmax(0, 1fr));
   flex: 1;
   min-width: 0;
+}
+
+/* Set by MeasureStrip.fit(): stacked statistics, a smaller value font, then two rows. */
+.ms-tight .ms-value {
+  font-size: var(--fs-l);
+}
+
+.ms-tight .ms-cell {
+  padding-right: 8px;
+}
+
+.ms-stack .ms-stats {
+  grid-template-columns: auto;
+}
+
+.ms-wrap .ms-row {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+}
+
+.ms-wrap .ms-cell {
+  border-bottom: 1px solid var(--line);
 }
 
 .ms-cell {
@@ -1658,12 +1679,6 @@ kbd {
 .toast-error {
   border-color: var(--error);
   color: var(--error);
-}
-
-@media (max-width: 1100px) {
-  .ms-row {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
