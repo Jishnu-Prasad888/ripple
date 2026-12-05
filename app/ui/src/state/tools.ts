@@ -81,6 +81,16 @@ export function probeCompShape(v: ArrayLike<number>, n: number): { verdict: Comp
   const amp = hi - lo;
   if (!(amp > 0)) return { verdict: "unknown", tilt: 0 };
   const mid = (hi + lo) / 2;
+  // Only a square wave: most columns sit near one of two levels (a sine does not).
+  let flat = 0;
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const x = v[i] as number;
+    if (!Number.isFinite(x)) continue;
+    total++;
+    if (Math.abs(x - mid) > amp * 0.3) flat++;
+  }
+  if (flat < total * 0.75) return { verdict: "unknown", tilt: 0 };
   // Plateaus between mid-level crossings.
   const segs: [number, number, boolean][] = [];
   let start = -1;

@@ -61,6 +61,8 @@ describe("probe compensation", () => {
 
   it("gives up on a flat line", () => {
     expect(probeCompShape(new Float32Array(100).fill(1), 100).verdict).toBe("unknown");
+    const sine = Float32Array.from({ length: 600 }, (_, i) => Math.sin((2 * Math.PI * i) / 200));
+    expect(probeCompShape(sine, 600).verdict).toBe("unknown");
   });
 });
 

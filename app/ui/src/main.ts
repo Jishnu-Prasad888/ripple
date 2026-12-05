@@ -47,6 +47,10 @@ async function main(): Promise<void> {
   const setups = new SetupsSheet(app);
   let panel: ControlPanel | null = null;
 
+  const buildSvgNow = () => {
+    const r = scope.el.getBoundingClientRect();
+    return buildSvg({ settings: app.settings, status: app.status, frame: app.frame, palette: app.palette, width: r.width, height: r.height, refs: app.view.refs, extras: app.extras });
+  };
   const hooks: UiHooks = {
     screenshot: ({ copy, waveformOnly, theme }) => {
       const r = scope.el.getBoundingClientRect();
@@ -68,17 +72,7 @@ async function main(): Promise<void> {
       scope.request(false);
     },
     exportSvg: () => {
-      const r = scope.el.getBoundingClientRect();
-      const svg = buildSvg({
-        settings: app.settings,
-        status: app.status,
-        frame: app.frame,
-        palette: app.palette,
-        width: r.width,
-        height: r.height,
-        refs: app.view.refs,
-        extras: app.extras,
-      });
+      const svg = buildSvgNow();
       void app.run("SVG export", () => app.backend.saveSvg(svg, null)).then((where) => where && app.toast(`SVG saved to ${where}`, "ok"));
     },
     openDecodeTable: () => decodeTable.toggle(),
@@ -107,7 +101,7 @@ async function main(): Promise<void> {
   // Saved setups appear in the command palette.
   void setups.refresh();
   // Dev builds expose the app for scripted UI checks (Playwright screenshots).
-  if (import.meta.env.DEV) (window as unknown as { __ripple: unknown }).__ripple = { app, actions: byId };
+  if (import.meta.env.DEV) (window as unknown as { __ripple: unknown }).__ripple = { app, actions: byId, svg: () => buildSvgNow() };
   if (backend.kind === "mock") app.toast("Demo mode: synthetic signals from the in-browser mock engine", "info");
 }
 

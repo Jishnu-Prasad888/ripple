@@ -188,7 +188,7 @@ export function buildSvg(o: SvgInput): string {
         if (!v || v.columns < 2) continue;
         trace(f.data, v.offset, v.columns, colX(zr, zw, v.tStart, v.tStep), yOf(zr, ch), p.channels[ch] as string, zClip);
       }
-      out.push(text(zr.x, zr.y - 8, `Zoom ×${parseFloat(s.display.zoom.factor.toPrecision(4))}  ${formatScale(zw.span / DIV_X, "s")}/div  centre ${formatSI(s.display.zoom.center, "s", { sig: 4 })}`, p.textDim));
+      out.push(text(zr.x, zr.y - 8, `Zoom ×${parseFloat(s.display.zoom.factor.toPrecision(4))} · ${formatScale(zw.span / DIV_X, "s")}/div · centre ${formatSI(s.display.zoom.center, "s", { sig: 4 })}`, p.textDim));
     }
     // ---- decoder lanes ----
     const win = detailWindow(s);
@@ -217,8 +217,10 @@ export function buildSvg(o: SvgInput): string {
         if (t) out.push(text((ax0 + ax1) / 2, r.y + r.h / 2 + 4, t, st === "error" ? p.error : p.text, "middle"));
       }
       out.push("</g>");
+      const name = `${lane + 1} ${decoderName(dec)}`;
+      out.push(`<rect x="${r.x}" y="${r.y + 2}" width="${n2(name.length * 6.6 + 14)}" height="${r.h - 4}" fill="${scr}" fill-opacity="0.92"/>`);
       out.push(`<rect x="${r.x}" y="${r.y + 4}" width="3" height="${r.h - 8}" fill="${color}"/>`);
-      out.push(text(r.x + 7, r.y + r.h / 2 + 4, `${lane + 1} ${decoderName(dec)}`, color, "start", 700));
+      out.push(text(r.x + 7, r.y + r.h / 2 + 4, name, color, "start", 700));
     }
   }
 
@@ -234,7 +236,7 @@ export function buildSvg(o: SvgInput): string {
     x += t.length * 6.6 + 16;
   }
   if (s.math.enabled) out.push(text(x, by, `M ${formatScale(s.math.voltsPerDiv, "V")}/div`, p.channels[2]));
-  const time = `Time ${formatScale(s.timebase.secPerDiv, "s")}/div${s.acquisition.mode === "ets" ? ` ETS ×${s.acquisition.etsFactor}` : ""}   Trig ${triggerSummary(s)} ${triggerModeText(s)}`;
+  const time = `Time ${formatScale(s.timebase.secPerDiv, "s")}/div${s.acquisition.mode === "ets" ? ` ETS ×${s.acquisition.etsFactor}` : ""} · Trig ${triggerSummary(s)} · ${triggerModeText(s)}`;
   out.push(text(yt.x + yt.w, by, time, p.textDim, "end"));
 
   // ---- info strip ----
@@ -243,14 +245,14 @@ export function buildSvg(o: SvgInput): string {
   const st = o.status;
   const src = st.source.kind === "file" ? `File ${st.source.name}` : st.source.kind === "simulator" ? "Demo signal" : st.source.name;
   const now = o.now ?? new Date();
-  out.push(text(14, iy + 18, `${formatRate(st.sampleRate || 0)}   ${formatPoints(st.recordLength || 0)}   ${src}`, p.textDim));
-  out.push(text(W - 14, iy + 18, `${now.toISOString().slice(0, 19).replace("T", " ")}  ·  Ripple`, p.textFaint, "end"));
+  out.push(text(14, iy + 18, `${formatRate(st.sampleRate || 0)} · ${formatPoints(st.recordLength || 0)} · ${src}`, p.textDim));
+  out.push(text(W - 14, iy + 18, `${now.toISOString().slice(0, 19).replace("T", " ")} · Ripple`, p.textFaint, "end"));
   const meas = s.measurements
     .map((m) => {
       const v = st.measurements.find((q) => q.kind === m.kind && q.channel === m.channel);
       return `${m.kind === "power" ? "" : `${sourceName(m.channel)} `}${MEASURE_INFO[m.kind].label} ${formatSI(v?.value ?? null, MEASURE_INFO[m.kind].unit)}`;
     })
-    .join("    ");
+    .join(" · ");
   if (meas) out.push(text(14, iy + 36, meas, p.text));
   out.push("</svg>");
   return out.join("\n");
