@@ -758,10 +758,12 @@ dependencies = [
  "crossbeam-channel",
  "ripple-core",
  "ripple-dsp",
+ "ripple-file",
  "ripple-sim",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tracing",
 ]
 
