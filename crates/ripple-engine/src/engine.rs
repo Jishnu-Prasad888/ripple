@@ -102,7 +102,7 @@ impl Engine {
     /// can reconcile at once).
     pub fn apply_settings(&self, settings: Settings) -> Result<Settings> {
         let s = settings.normalized();
-        self.send(ProcCommand::Settings(s.clone()))?;
+        self.send(ProcCommand::Settings(Box::new(s.clone())))?;
         Ok(s)
     }
 

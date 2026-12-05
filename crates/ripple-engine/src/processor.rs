@@ -69,7 +69,7 @@ pub struct Snapshot {
 }
 
 pub enum ProcCommand {
-    Settings(Settings),
+    Settings(Box<Settings>),
     Run(RunAction),
     HistoryStep(i32),
     SetReference {
@@ -514,7 +514,19 @@ impl Processor {
     fn update_trigger(&mut self) {
         let Some(cfg) = self.applied else { return };
         let t = self.settings.trigger;
-        let src = (t.source as usize).min(cfg.channels.count() - 1);
+        // INTEGRATE: trigger types. Every `t.kind` (pulse, runt, timeout,
+        // slope, decode) currently falls back to this edge trigger; build the
+        // matching ripple-core trigger from `t.pulse`/`t.runt`/… here and
+        // hand it to the recorder. `t.reject` (HF/LF filter on the trigger
+        // path) is likewise not applied yet.
+        // INTEGRATE: trigger on MATH (source 2) needs the math channel in the
+        // recorder's trigger scan; until then it triggers on math input `a`.
+        let source = if t.source == 2 {
+            self.settings.math.a
+        } else {
+            t.source
+        };
+        let src = (source as usize).min(cfg.channels.count() - 1);
         let cs = &self.settings.channels[src];
         let lut = VoltLut::new(
             self.calibration.get(src, cfg.gain[src]),

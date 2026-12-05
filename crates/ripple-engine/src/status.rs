@@ -107,11 +107,74 @@ pub enum BadgeLevel {
     Error,
 }
 
+/// Badge codes (`docs/IPC.md`). v1: `clip-ch1`, `clip-ch2`, `zoom-ch1`,
+/// `zoom-ch2`, `lost-samples`, `disconnected`, `no-device`, `uncalibrated`,
+/// `file-replay`, `rate-limited`; v2 adds the constants below.
+pub mod codes {
+    /// Equivalent-time sampling is active.
+    pub const ETS: &str = "ets";
+    /// The last record failed the mask test.
+    pub const MASK_FAIL: &str = "mask-fail";
+    /// The data logger is recording, or stopped with an error.
+    pub const LOGGER: &str = "logger";
+    /// A protocol decoder reported errors in the last record.
+    pub const DECODE_ERROR: &str = "decode-error";
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Badge {
     pub level: BadgeLevel,
     pub code: &'static str,
     pub text: String,
+}
+
+/// Mask-test counters (v2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaskStatus {
+    pub tested: u64,
+    pub failed: u64,
+}
+
+/// Recovered bit clock of the eye diagram (v2).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EyeStatus {
+    pub bit_rate: f64,
+    /// Unit interval, seconds.
+    pub ui: f64,
+}
+
+/// Data logger progress (v2).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoggerStatus {
+    pub path: String,
+    /// Bytes written to the file so far.
+    pub bytes: u64,
+    /// Samples per channel recorded so far.
+    pub samples: u64,
+    pub seconds: f64,
+}
+
+/// One point of a Bode plot (v2).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BodePoint {
+    pub freq: f64,
+    pub gain_db: f64,
+    pub phase_deg: f64,
+}
+
+/// Bode sweep progress and results (v2).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BodeStatus {
+    pub running: bool,
+    /// 0..1.
+    pub progress: f64,
+    pub points: Vec<BodePoint>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -130,6 +193,14 @@ pub struct Status {
     pub history: History,
     pub perf: Perf,
     pub messages: Vec<Badge>,
+    /// v2: null unless mask testing.
+    pub mask: Option<MaskStatus>,
+    /// v2: null unless the eye diagram is on.
+    pub eye: Option<EyeStatus>,
+    /// v2: null unless the logger is recording.
+    pub logger: Option<LoggerStatus>,
+    /// v2: null until a Bode sweep has been started.
+    pub bode: Option<BodeStatus>,
 }
 
 impl Default for Status {
@@ -148,6 +219,10 @@ impl Default for Status {
             history: History::default(),
             perf: Perf::default(),
             messages: Vec::new(),
+            mask: None,
+            eye: None,
+            logger: None,
+            bode: None,
         }
     }
 }
@@ -169,5 +244,54 @@ mod tests {
         assert!(j.contains("\"hardwareGain\""));
         assert!(j.contains("\"kind\":\"none\""));
         assert!(j.contains("\"lostBlocks\""));
+        for k in [
+            "\"mask\":null",
+            "\"eye\":null",
+            "\"logger\":null",
+            "\"bode\":null",
+        ] {
+            assert!(j.contains(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn v2_status_json() {
+        let s = Status {
+            mask: Some(MaskStatus {
+                tested: 3,
+                failed: 1,
+            }),
+            eye: Some(EyeStatus {
+                bit_rate: 9600.0,
+                ui: 1.0 / 9600.0,
+            }),
+            logger: Some(LoggerStatus {
+                path: "/x.ripple".into(),
+                bytes: 10,
+                samples: 5,
+                seconds: 0.5,
+            }),
+            bode: Some(BodeStatus {
+                running: true,
+                progress: 0.5,
+                points: vec![BodePoint {
+                    freq: 100.0,
+                    gain_db: -3.0,
+                    phase_deg: -45.0,
+                }],
+                error: None,
+            }),
+            ..Status::default()
+        };
+        let j = serde_json::to_string(&s).unwrap();
+        assert!(j.contains("\"mask\":{\"tested\":3,\"failed\":1}"), "{j}");
+        assert!(j.contains("\"eye\":{\"bitRate\":9600.0,\"ui\":"), "{j}");
+        assert!(
+            j.contains(
+                "\"logger\":{\"path\":\"/x.ripple\",\"bytes\":10,\"samples\":5,\"seconds\":0.5}"
+            ),
+            "{j}"
+        );
+        assert!(j.contains("\"bode\":{\"running\":true,\"progress\":0.5,\"points\":[{\"freq\":100.0,\"gainDb\":-3.0,\"phaseDeg\":-45.0}],\"error\":null}"), "{j}");
     }
 }
