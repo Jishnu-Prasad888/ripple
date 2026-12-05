@@ -470,4 +470,4 @@ export const ANN_ERRORS: readonly number[] = [1, 2, 3, 16, 21];
 export const SPECTRUM_DB = 1;
 
 /** Number of reference slots the UI offers. */
-export const REF_SLOTS = 4;
+export const REF_SLOTS = 2;
