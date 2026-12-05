@@ -61,6 +61,10 @@ pub enum SectionKind {
     /// n0, n1, …]`; bin `i` counts periods in `[p0 + i·dp, p0 + (i+1)·dp)`,
     /// seconds. `mean` and `rms` are over every period, binned or not.
     PeriodHistogram = 9,
+    /// Search hits over the whole record (v3): triples `[t, width, dir]`,
+    /// seconds from the trigger, seconds (0 for edges), 1 = rising or
+    /// positive. Section flag bit 0: more hits than were sent.
+    SearchHits = 10,
 }
 
 impl SectionKind {
@@ -75,6 +79,7 @@ impl SectionKind {
             7 => SectionKind::Density,
             8 => SectionKind::ZoomTrace,
             9 => SectionKind::PeriodHistogram,
+            10 => SectionKind::SearchHits,
             _ => return None,
         })
     }
@@ -372,6 +377,6 @@ mod tests {
         assert!(annotation::is_error(annotation::I2C_NACK));
         assert!(!annotation::is_error(annotation::I2C_ACK));
         assert_eq!(SectionKind::from_u8(9), Some(SectionKind::PeriodHistogram));
-        assert!(SectionKind::from_u8(10).is_none());
+        assert!(SectionKind::from_u8(11).is_none());
     }
 }

@@ -2557,3 +2557,47 @@ kbd {
 .spec-axis span:first-child {
   transform: none;
 }
+
+/* Search */
+
+.sheet.search {
+  width: 520px;
+}
+
+.srch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.srch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-s);
+  color: var(--text-faint);
+}
+
+.srch-num {
+  width: 120px;
+  font-family: var(--mono);
+}
+
+.srch-num.invalid {
+  border-color: var(--error);
+}
+
+.srch-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.srch-hint {
+  margin: 8px 0 0;
+}
+
+.dt tr.cur td {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}

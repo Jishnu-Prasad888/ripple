@@ -39,6 +39,7 @@ import {
   zoomWindow,
   type Layout,
   type Rect,
+  type TimeWindow,
 } from "./layout";
 import type { SpectrumInfo } from "./renderer";
 import { channelColor, hexToRgb, rgbCss, type Palette } from "./theme";
@@ -173,6 +174,7 @@ export class Overlay {
       this.drawGroundMarkers(o);
       this.drawTriggerMarkers(o);
       this.drawCursors(o);
+      this.drawSearchMarks(o);
       this.drawMaskReadout(o);
     } else if (l.xy) {
       this.drawXyLabels(o, l.xy);
@@ -353,6 +355,56 @@ export class Overlay {
   }
 
   // ---- cursors ----
+
+  /** Search hits: a small tick on the top edge for each, the current one larger. */
+  private drawSearchMarks(o: OverlayInput): void {
+    if (!o.view.searchMarks.length || o.print) return;
+    this.searchMarksIn(o, o.layout.detail, detailWindow(o.settings));
+    // With the zoom window on, the overview shows where every hit is.
+    if (o.layout.zoom && o.layout.yt !== o.layout.detail) this.searchMarksIn(o, o.layout.yt, mainWindow(o.settings));
+  }
+
+  private searchMarksIn(o: OverlayInput, r: Rect, win: TimeWindow): void {
+    const marks = o.view.searchMarks;
+    const ctx = this.ctx;
+    const d = this.dpr;
+    ctx.save();
+    const tri = (x: number, size: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x - size, r.y);
+      ctx.lineTo(x + size, r.y);
+      ctx.lineTo(x, r.y + size * 1.4);
+      ctx.closePath();
+      ctx.fill();
+    };
+    ctx.fillStyle = this.p.textDim;
+    ctx.globalAlpha = 0.85;
+    let lastX = -Infinity;
+    for (let i = 0; i < marks.length; i++) {
+      if (i === o.view.searchCurrent) continue;
+      const x = winToX(r, win, marks[i] as number);
+      if (x < r.x || x > r.x + r.w || x - lastX < 2 * d) continue;
+      lastX = x;
+      tri(x, 3.5 * d);
+    }
+    const cur = marks[o.view.searchCurrent];
+    if (cur !== undefined) {
+      const x = winToX(r, win, cur);
+      if (x >= r.x && x <= r.x + r.w) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = this.p.info;
+        tri(x, 5.5 * d);
+        ctx.strokeStyle = this.p.info;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = d;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, r.y);
+        ctx.lineTo(Math.round(x) + 0.5, r.y + r.h);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 
   private drawCursors(o: OverlayInput): void {
     const { settings: s, layout: l, view } = o;

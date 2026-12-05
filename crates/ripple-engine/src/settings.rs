@@ -33,8 +33,59 @@ pub struct Settings {
     pub measure_stats: bool,
     /// Which part of the record measurements use (v3).
     pub measure_gate: MeasureGate,
+    /// Event search over the whole record (v3).
+    pub search: SearchSettings,
     pub cal_output_hz: u32,
     pub theme: Theme,
+}
+
+/// Event search (v3): edges, runts or glitches on one source.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SearchSettings {
+    pub enabled: bool,
+    pub kind: SearchKind,
+    /// 0 = CH1, 1 = CH2, 2 = MATH.
+    pub source: u8,
+    pub edge: SearchEdge,
+    /// Volts: the edge/glitch level, or the runt's lower threshold.
+    pub level: f64,
+    /// Volts: the runt's upper threshold.
+    pub level2: f64,
+    /// Seconds: glitches are pulses narrower than this.
+    pub width: f64,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        SearchSettings {
+            enabled: false,
+            kind: SearchKind::Edge,
+            source: 0,
+            edge: SearchEdge::Rising,
+            level: 0.0,
+            level2: 1.0,
+            width: 1e-6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchEdge {
+    #[default]
+    Rising,
+    Falling,
+    Either,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchKind {
+    #[default]
+    Edge,
+    Runt,
+    Glitch,
 }
 
 /// Where measurements look (v3): the whole screen, between the time
@@ -768,6 +819,7 @@ impl Default for Settings {
             ],
             measure_stats: false,
             measure_gate: MeasureGate::default(),
+            search: SearchSettings::default(),
             cal_output_hz: 1000,
             theme: Theme::Dark,
         }
@@ -871,6 +923,11 @@ impl Settings {
         let g = &mut self.measure_gate;
         let (t0, t1) = ordered(finite_or(g.t0, -1e-4), finite_or(g.t1, 1e-4));
         (g.t0, g.t1) = (t0.clamp(-1e4, 1e4), t1.clamp(-1e4, 1e4));
+        let q = &mut self.search;
+        q.source = q.source.min(2);
+        q.level = finite_or(q.level, 0.0).clamp(-1e4, 1e4);
+        q.level2 = finite_or(q.level2, 1.0).clamp(-1e4, 1e4);
+        q.width = finite_or(q.width, 1e-6).clamp(1e-9, 1e3);
         let m = &mut self.math;
         m.a = m.a.min(1);
         m.b = m.b.min(1);
@@ -913,6 +970,7 @@ impl Settings {
             || self.decoders.iter().any(|d| d.enabled && d.uses_channel(1))
             || (an.histogram.enabled && an.histogram.source == 1)
             || (an.jitter.enabled && an.jitter.source == 1)
+            || (self.search.enabled && self.search.source == 1)
             || (an.eye.enabled && an.eye.source == 1)
             || (an.mask.enabled && an.mask.source == 1)
             || !self.channels[0].enabled

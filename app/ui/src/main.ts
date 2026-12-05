@@ -10,6 +10,7 @@ import { JitterSheet, SpectrogramSheet, TrendSheet } from "./ui/analysissheets";
 import { BodeSheet } from "./ui/bode";
 import { CalibrationWizard } from "./ui/calibration";
 import { ChangeSheet } from "./ui/changesheet";
+import { SearchSheet } from "./ui/searchsheet";
 import { DecodeTable } from "./ui/decodetable";
 import { h } from "./ui/dom";
 import { CapturesBrowser, exportFlow, openCaptureFlow, SavePanel } from "./ui/files";
@@ -49,6 +50,7 @@ async function main(): Promise<void> {
   const jitter = new JitterSheet(app);
   const trend = new TrendSheet(app);
   const spectrogram = new SpectrogramSheet(app);
+  const search = new SearchSheet(app);
   let panel: ControlPanel | null = null;
 
   const buildSvgNow = () => {
@@ -90,6 +92,8 @@ async function main(): Promise<void> {
     openJitter: () => jitter.toggle(),
     openTrend: () => trend.toggle(),
     openSpectrogram: () => spectrogram.toggle(),
+    openSearch: () => search.toggle(),
+    searchStep: (dir) => search.step(dir),
   };
   const actions = buildActions(app, hooks);
   const byId = new Map(actions.map((a) => [a.id, a]));

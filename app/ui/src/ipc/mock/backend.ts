@@ -33,6 +33,7 @@ import {
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
 import { Formula, mathUses } from "../../state/formula";
 import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
+import { search, type Query } from "./search";
 import { EYE_BIT_RATE, SignalModel } from "./signals";
 
 interface Rec {
@@ -59,6 +60,8 @@ interface StoredCapture {
 
 const FFT_N = 4096;
 const MEAS_N = 4096;
+/** Points the mock searches across the whole record. */
+const SEARCH_N = 50_000;
 const SAMPLES_PER_COLUMN = 16;
 const HISTORY_MAX = 64;
 
@@ -548,6 +551,8 @@ export class MockBackend implements Backend {
       }
     }
 
+    if (s.search.enabled) this.writeSearch(w, rec);
+
     if (a.eye.enabled) {
       const src = a.eye.source;
       const cs = rec.channels[src];
@@ -595,6 +600,38 @@ export class MockBackend implements Backend {
         }
       }
     }
+  }
+
+  private searchBuf = new Float32Array(0);
+
+  /** Search the whole record (sampled at most SEARCH_N points) and send section 10. */
+  private writeSearch(w: FrameWriter, rec: Rec): void {
+    const q = this.settings.search;
+    const src = q.source;
+    if (src === 2) return; // the mock's math channel covers the screen only
+    const cs = rec.channels[src];
+    const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+    const kA = Math.ceil((rec.tTrig + rec.tBegin) * rec.rate);
+    const kB = Math.floor((rec.tTrig + rec.tEnd) * rec.rate);
+    const count = Math.max(0, kB - kA + 1);
+    const n = Math.min(SEARCH_N, count);
+    if (n < 2) return;
+    const step = (count - 1) / (n - 1);
+    if (this.searchBuf.length < n) this.searchBuf = new Float32Array(n);
+    for (let i = 0; i < n; i++) this.searchBuf[i] = this.model.sample(src, kA + Math.round(i * step), rec.rate, cs, range);
+    const dt = step / rec.rate;
+    const hyst = 0.1 * cs.voltsPerDiv;
+    const query: Query =
+      q.kind === "edge"
+        ? { kind: "edge", level: q.level, hyst, rising: q.edge !== "falling", falling: q.edge !== "rising" }
+        : q.kind === "runt"
+          ? { kind: "runt", lo: q.level, hi: q.level2 }
+          : { kind: "glitch", level: q.level, hyst, width: q.width / dt };
+    const { hits, more } = search(this.searchBuf, n, query, 2000);
+    const out = new Float32Array(hits.length * 3);
+    const t0 = kA / rec.rate - rec.tTrig;
+    hits.forEach((h, i) => out.set([t0 + h.at * dt, h.width * dt, h.rising ? 1 : 0], i * 3));
+    w.section(SectionKind.SearchHits, src, more ? 1 : 0, [out]);
   }
 
   private formula: { src: string; f: Formula | null } | null = null;

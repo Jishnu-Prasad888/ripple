@@ -183,6 +183,7 @@ export class ControlPanel {
         item("calibration", "Calibrate", ICONS.wand, "Measure offsets and gains with the wizard"),
         item("probe-comp", "Probe compensation", ICONS.single, "Adjust a ×10 probe against the square wave"),
         item("bode", "Bode plot", ICONS.bode, "Frequency response through the sound card"),
+        item("search", "Search", ICONS.search, "Find edges, runts, glitches and decoded bytes"),
         item("jitter", "Jitter", ICONS.jitter, "Timing histogram of single periods"),
         item("trend", "Trend", ICONS.trend, "Any measurement plotted over time"),
         item("spectrogram", "Spectrogram", ICONS.waterfall, "FFT waterfall, newest at the top"),

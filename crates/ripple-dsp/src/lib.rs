@@ -14,6 +14,7 @@ pub mod fft;
 pub mod formula;
 pub mod math;
 pub mod measure;
+pub mod search;
 pub mod tone;
 pub mod xy;
 
