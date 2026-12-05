@@ -371,6 +371,7 @@ mod tests {
         assert_eq!(s[3].values.len(), 6);
         assert!(annotation::is_error(annotation::I2C_NACK));
         assert!(!annotation::is_error(annotation::I2C_ACK));
-        assert!(SectionKind::from_u8(9).is_none());
+        assert_eq!(SectionKind::from_u8(9), Some(SectionKind::PeriodHistogram));
+        assert!(SectionKind::from_u8(10).is_none());
     }
 }
