@@ -67,6 +67,11 @@ fn span(x: &[f32]) -> Option<(f32, f32)> {
 /// peak-to-peak span.
 const HYST: f32 = 0.05;
 
+/// Most cells one [`EyeDiagram::add`] call draws (about 10 ms); a longer
+/// record contributes only its first part (thousands of overlaid bits,
+/// plenty for the density).
+pub const EYE_MAX_CELLS: usize = 4_000_000;
+
 /// Bit rate (bits/s) of an NRZ signal sampled every `dt` seconds, from the
 /// intervals between its transitions through `threshold`: the shortest
 /// interval gives a first unit interval (UI); the mean of the intervals
@@ -161,8 +166,9 @@ impl EyeDiagram {
     }
 
     /// Fold a record sampled every `dt` seconds onto the eye, at
-    /// `bit_rate` bits/s. Records without at least two transitions (no
-    /// alignment) are ignored. No allocation.
+    /// `bit_rate` bits/s. Alignment uses the whole record; drawing stops
+    /// after [`EYE_MAX_CELLS`] cells. Records without at least two
+    /// transitions (no alignment) are ignored. No allocation.
     pub fn add(&mut self, x: &[f32], dt: f64, bit_rate: f64) {
         let ui = 1.0 / (bit_rate * dt);
         if !ui.is_finite() || ui <= 0.0 || self.v1.is_nan() || self.v1 <= self.v0 {
@@ -192,6 +198,9 @@ impl EyeDiagram {
         let u0 = -phi / ui - 0.5;
         let mut col = ((u0 + 1.0).rem_euclid(2.0)) * cols_per_ui;
         let scale = self.h as f32 / (self.v1 - self.v0);
+        // Work budget: draw only the first part of a long record.
+        let segments = (EYE_MAX_CELLS as f64 / step.max(1.0)) as usize;
+        let x = &x[..x.len().min(segments.saturating_add(1))];
         for pair in x.windows(2) {
             let next = col + step;
             self.segment(col, next, pair[0], pair[1], scale);
@@ -207,22 +216,31 @@ impl EyeDiagram {
             return;
         }
         let w = self.w;
-        let inv = 1.0 / (cb - ca);
-        let dv = vb - va;
-        let mut j = ca.ceil() as usize;
-        let end = cb.ceil() as usize;
-        while j < end {
-            let f = ((j as f64 - ca) * inv) as f32;
-            let v = va + dv * f;
-            let row = (v - self.v0) * scale;
-            if row >= 0.0 && row < self.h as f32 {
-                let col = if j >= w { j - w } else { j };
-                if col < w {
-                    self.counts[row as usize * w + col] += 1.0;
-                }
-            }
-            j += 1;
+        let j0 = ca.ceil() as usize;
+        let j1 = (cb.ceil() as usize).min(2 * w);
+        if j1 <= j0 {
+            return;
         }
+        // Row coordinate at column j0 and its step per column.
+        let dr = ((f64::from(vb - va) / (cb - ca)) as f32) * scale;
+        let r0 = (va - self.v0) * scale + dr * (j0 as f64 - ca) as f32;
+        let h = self.h as f32;
+        let mut put = |cols: std::ops::Range<usize>, shift: usize, r: f32| -> f32 {
+            let mut r = r;
+            for j in cols {
+                if r >= 0.0 && r < h {
+                    let idx = r as usize * w + (j - shift);
+                    if let Some(c) = self.counts.get_mut(idx) {
+                        *c += 1.0;
+                    }
+                }
+                r += dr;
+            }
+            r
+        };
+        let split = j1.min(w).max(j0);
+        let r = put(j0..split, 0, r0);
+        put(split..j1, w, r);
     }
 
     /// Multiply every count by `factor` (persistence decay).

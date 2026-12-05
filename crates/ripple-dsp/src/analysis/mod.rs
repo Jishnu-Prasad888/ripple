@@ -7,7 +7,7 @@ mod eye;
 pub mod mask;
 
 pub use ets::Ets;
-pub use eye::{EyeDiagram, recover_bit_rate};
+pub use eye::{EYE_MAX_CELLS, EyeDiagram, recover_bit_rate};
 
 use crate::fft::{Spectrum, Window};
 
