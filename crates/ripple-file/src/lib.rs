@@ -20,6 +20,7 @@ mod export;
 pub mod format;
 mod meta;
 mod read;
+mod thumbnail;
 mod write;
 
 pub use error::{FileError, Result};
@@ -27,4 +28,5 @@ pub use export::{export_csv, export_csv_to, export_npy, export_npy_to, export_wa
 pub use format::FORMAT_VERSION;
 pub use meta::{Capture, CaptureMeta, ChannelMeta, now_unix_ms};
 pub use read::{Chunk, ChunkReader, load, read_meta};
+pub use thumbnail::{THUMBNAIL_COLUMNS, Thumbnail, ThumbnailBuilder};
 pub use write::{ChunkWriter, DEFAULT_CHUNK_SAMPLES, DEFAULT_LEVEL, WriteOptions, save, save_with};

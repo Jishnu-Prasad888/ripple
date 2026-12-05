@@ -72,6 +72,14 @@ Payload: UTF-8 JSON, one object, at most 16 MiB. Fields (v1):
 | `note` | string | free text |
 | `tags` | array of strings | |
 | `app_version` | string | Ripple version that wrote the file |
+| `thumbnail` | array, optional | added in M9 (no version bump, see below): one object per stored channel, `{ "min": [u8; 160], "max": [u8; 160] }`, the lowest and highest raw code in each of 160 equal slices of the record. Absent in older files and in a logger file whose writer did not finish |
+
+The thumbnail lets a captures browser draw a preview from the metadata
+alone (`read_meta`, a few small reads for a finished file). Writers compute
+it while writing the chunks and store it in the final META record;
+`ChunkWriter::finish` adds it unless the metadata already has one. With
+fewer than 160 samples the samples repeat across columns; an empty record
+has empty arrays. Readers must not depend on it being present.
 
 The number of stored channels is `config.channels` (1 → CH1 only, 2 → CH1 and
 CH2). Both entries of `channels` are always present. The JSON encodings of the
