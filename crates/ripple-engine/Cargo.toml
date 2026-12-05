@@ -11,3 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ripple-core = { path = "../ripple-core" }
+crossbeam-channel = "=0.5.17"
+serde = { version = "=1.0.229", features = ["derive"] }
+tracing = "=0.1.44"
+
+[dev-dependencies]
+serde_json = "=1.0.154"
