@@ -4,3 +4,4 @@
 /app/gen
 node_modules/
 /app/ui/dist
+/.claude/
