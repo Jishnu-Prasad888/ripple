@@ -15,10 +15,20 @@
 //! - `delay(a, b)` is how far `b`'s rising edges lag `a`'s, in
 //!   `(-T/2, T/2]` where `T` is `a`'s period; `phase(a, b)` is the same in
 //!   degrees. Both use a circular mean over every rising edge of `b`.
+//! - `power(a, b)` is `mean(a · b)` over the samples where both are finite
+//!   (watts when `b` is a current read at 1 V/A).
+//! - `overshoot` is `(max − top) / (top − base)` and `preshoot`
+//!   `(base − min) / (top − base)`, in percent (the positive and negative
+//!   overshoot of a square wave; 0 when the extremes are the flat levels).
+//! - `thd`, `snr`, `sinad`, `enob` come from [`crate::analysis::harmonics`]
+//!   (one FFT); `Analysis::new` skips it, `Analysis::with_harmonics`
+//!   includes it.
 //!
-//! No allocation: every function is a fixed number of passes over the slice
-//! with stack-only state. Non-finite samples are skipped.
+//! No allocation, except for the spectral kinds: every other function is a
+//! fixed number of passes over the slice with stack-only state. Non-finite
+//! samples are skipped.
 
+use crate::analysis::{Harmonics, harmonics};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,10 +51,17 @@ pub enum MeasureKind {
     Nwidth,
     Phase,
     Delay,
+    Power,
+    Overshoot,
+    Preshoot,
+    Thd,
+    Snr,
+    Sinad,
+    Enob,
 }
 
 impl MeasureKind {
-    pub const ALL: [MeasureKind; 17] = [
+    pub const ALL: [MeasureKind; 24] = [
         MeasureKind::Vpp,
         MeasureKind::Vmax,
         MeasureKind::Vmin,
@@ -62,6 +79,13 @@ impl MeasureKind {
         MeasureKind::Nwidth,
         MeasureKind::Phase,
         MeasureKind::Delay,
+        MeasureKind::Power,
+        MeasureKind::Overshoot,
+        MeasureKind::Preshoot,
+        MeasureKind::Thd,
+        MeasureKind::Snr,
+        MeasureKind::Sinad,
+        MeasureKind::Enob,
     ];
 
     /// Unit string as used in `MeasurementValue.unit`.
@@ -71,14 +95,29 @@ impl MeasureKind {
             Vpp | Vmax | Vmin | Vmean | Vrms | Vamp | Vtop | Vbase => "V",
             Freq => "Hz",
             Period | Rise | Fall | Pwidth | Nwidth | Delay => "s",
-            Duty => "%",
+            Duty | Overshoot | Preshoot | Thd => "%",
             Phase => "°",
+            Power => "W",
+            Snr | Sinad => "dB",
+            Enob => "bits",
         }
     }
 
     /// True for measurements between two channels.
     pub fn is_pair(self) -> bool {
-        matches!(self, MeasureKind::Phase | MeasureKind::Delay)
+        matches!(
+            self,
+            MeasureKind::Phase | MeasureKind::Delay | MeasureKind::Power
+        )
+    }
+
+    /// True for the measurements that need the spectrum
+    /// ([`Analysis::with_harmonics`]).
+    pub fn is_spectral(self) -> bool {
+        matches!(
+            self,
+            MeasureKind::Thd | MeasureKind::Snr | MeasureKind::Sinad | MeasureKind::Enob
+        )
     }
 }
 
@@ -560,22 +599,40 @@ pub fn timing(x: &[f32], dt: f64, lv: &Levels) -> Timing {
 pub struct Analysis {
     pub levels: Option<Levels>,
     pub timing: Timing,
+    /// Only filled by [`Analysis::with_harmonics`].
+    pub harmonics: Option<Harmonics>,
 }
 
 impl Analysis {
-    /// Analyse `x` sampled every `dt` seconds (three passes).
+    /// Analyse `x` sampled every `dt` seconds (three passes). Spectral
+    /// measurements are not computed (see [`Analysis::with_harmonics`]).
     pub fn new(x: &[f32], dt: f64) -> Analysis {
         let levels = levels(x);
         let timing = levels.map(|lv| timing(x, dt, &lv)).unwrap_or_default();
-        Analysis { levels, timing }
+        Analysis {
+            levels,
+            timing,
+            harmonics: None,
+        }
     }
 
-    /// The value of a single-channel measurement; `None` for phase/delay
-    /// (use `phase`/`delay`) and for anything not measurable.
+    /// Like [`Analysis::new`], plus THD/SNR/SINAD/ENOB (one FFT over the
+    /// record; allocates).
+    pub fn with_harmonics(x: &[f32], dt: f64) -> Analysis {
+        Analysis {
+            harmonics: harmonics(x, 1.0 / dt),
+            ..Analysis::new(x, dt)
+        }
+    }
+
+    /// The value of a single-channel measurement; `None` for the pair
+    /// measurements (use `measure_pair`), for spectral ones unless built
+    /// with [`Analysis::with_harmonics`], and for anything not measurable.
     pub fn get(&self, kind: MeasureKind) -> Option<f64> {
         use MeasureKind::*;
         let t = &self.timing;
         let lv = self.levels;
+        let h = self.harmonics;
         match kind {
             Vpp => lv.map(|l| l.vpp()),
             Vmax => lv.map(|l| l.max),
@@ -592,25 +649,60 @@ impl Analysis {
             Fall => t.fall,
             Pwidth => t.pwidth,
             Nwidth => t.nwidth,
-            Phase | Delay => None,
+            Overshoot => lv.and_then(|l| overshoot(&l)),
+            Preshoot => lv.and_then(|l| preshoot(&l)),
+            Thd => h.map(|h| h.thd_pct),
+            Snr => h.map(|h| h.snr_db),
+            Sinad => h.map(|h| h.sinad_db),
+            Enob => h.map(|h| h.enob),
+            Phase | Delay | Power => None,
         }
     }
 }
 
-/// One measurement on one record. For several kinds on the same record use
-/// `Analysis::new` once and `Analysis::get`.
-pub fn measure(kind: MeasureKind, x: &[f32], dt: f64) -> Option<f64> {
-    Analysis::new(x, dt).get(kind)
+/// Positive overshoot, % of the amplitude.
+fn overshoot(lv: &Levels) -> Option<f64> {
+    has_amplitude(lv).then(|| 100.0 * (lv.max - lv.top) / lv.amplitude())
 }
 
-/// Any measurement; phase/delay compare `a` against `b`, everything else
-/// is measured on `a`.
+/// Negative overshoot (preshoot), % of the amplitude.
+fn preshoot(lv: &Levels) -> Option<f64> {
+    has_amplitude(lv).then(|| 100.0 * (lv.base - lv.min) / lv.amplitude())
+}
+
+/// One measurement on one record. For several kinds on the same record use
+/// `Analysis::new` (or `with_harmonics`) once and `Analysis::get`.
+pub fn measure(kind: MeasureKind, x: &[f32], dt: f64) -> Option<f64> {
+    if kind.is_spectral() {
+        Analysis::with_harmonics(x, dt).get(kind)
+    } else {
+        Analysis::new(x, dt).get(kind)
+    }
+}
+
+/// Any measurement; phase/delay/power compare `a` against `b`, everything
+/// else is measured on `a`.
 pub fn measure_pair(kind: MeasureKind, a: &[f32], b: &[f32], dt: f64) -> Option<f64> {
     match kind {
         MeasureKind::Phase => phase(a, b, dt),
         MeasureKind::Delay => delay(a, b, dt),
+        MeasureKind::Power => power(a, b),
         k => measure(k, a, dt),
     }
+}
+
+/// `mean(a · b)` over the common length, skipping pairs with a non-finite
+/// sample; `None` if no pair is finite.
+pub fn power(a: &[f32], b: &[f32]) -> Option<f64> {
+    let mut lanes = [0.0f64; LANES];
+    let mut n = 0u64;
+    for (k, (&x, &y)) in a.iter().zip(b).enumerate() {
+        let p = f64::from(x) * f64::from(y);
+        let ok = p.is_finite();
+        lanes[k % LANES] += if ok { p } else { 0.0 };
+        n += u64::from(ok);
+    }
+    (n > 0).then(|| lanes.iter().sum::<f64>() / n as f64)
 }
 
 /// Delay of `b`'s rising edges after `a`'s, in seconds, in `(-T/2, T/2]`.
@@ -911,6 +1003,100 @@ mod tests {
         assert_eq!(MeasureKind::Pwidth.unit(), "s");
         assert_eq!(MeasureKind::Phase.unit(), "°");
         assert!(MeasureKind::Delay.is_pair() && !MeasureKind::Vpp.is_pair());
+        assert!(MeasureKind::Power.is_pair() && MeasureKind::Power.unit() == "W");
+        assert_eq!(MeasureKind::Snr.unit(), "dB");
+        assert_eq!(MeasureKind::Enob.unit(), "bits");
+        assert_eq!(MeasureKind::Overshoot.unit(), "%");
+        assert!(MeasureKind::Thd.is_spectral() && !MeasureKind::Power.is_spectral());
+    }
+
+    #[test]
+    fn serde_names() {
+        let names: Vec<String> = MeasureKind::ALL[17..]
+            .iter()
+            .map(|k| serde_json::to_string(k).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "\"power\"",
+                "\"overshoot\"",
+                "\"preshoot\"",
+                "\"thd\"",
+                "\"snr\"",
+                "\"sinad\"",
+                "\"enob\""
+            ]
+        );
+        let k: MeasureKind = serde_json::from_str("\"sinad\"").unwrap();
+        assert_eq!(k, MeasureKind::Sinad);
+    }
+
+    #[test]
+    fn power_of_known_product() {
+        // 0.4 V and 0.3 A sines 60° apart: mean power 0.4·0.3/2·cos 60°.
+        let a = through_adc(&sine(10_000, FS, 1000.0, 0.4, 0.0, 0.0));
+        let b = through_adc(&sine(
+            10_000,
+            FS,
+            1000.0,
+            0.3,
+            -std::f64::consts::FRAC_PI_3,
+            0.0,
+        ));
+        let want = 0.4 * 0.3 / 2.0 * 0.5;
+        let p = measure_pair(MeasureKind::Power, &a, &b, DT).unwrap();
+        assert!(rel(p, want) < 0.01, "power {p} want {want}");
+        // DC: 0.2 V × 0.1 A.
+        let p = power(&[0.2; 100], &[0.1; 50]).unwrap();
+        assert!((p - 0.02).abs() < 1e-6);
+        assert_eq!(power(&[f32::NAN], &[1.0]), None);
+        assert_eq!(measure(MeasureKind::Power, &a, DT), None);
+    }
+
+    #[test]
+    fn overshoot_and_preshoot_of_square() {
+        // 0–0.4 V square; 10 % overshoot after each rising edge, 5 %
+        // preshoot just before it.
+        let mut v = square(10_000, 1000, 500, 0.0, 0.4);
+        for k in (0..10_000).step_by(1000) {
+            for s in &mut v[k..k + 8] {
+                *s = 0.44;
+            }
+            if k >= 8 {
+                for s in &mut v[k - 8..k] {
+                    *s = -0.02;
+                }
+            }
+        }
+        let x = through_adc(&v);
+        let an = Analysis::new(&x, DT);
+        let o = an.get(MeasureKind::Overshoot).unwrap();
+        let p = an.get(MeasureKind::Preshoot).unwrap();
+        assert!((o - 10.0).abs() < 1.0, "overshoot {o}");
+        assert!((p - 5.0).abs() < 1.0, "preshoot {p}");
+        // A clean square has none.
+        let clean = Analysis::new(&through_adc(&square(10_000, 1000, 500, 0.0, 0.4)), DT);
+        assert!(clean.get(MeasureKind::Overshoot).unwrap().abs() < 0.5);
+    }
+
+    #[test]
+    fn spectral_kinds() {
+        // 1 % third harmonic.
+        let a = sine(65_536, FS, 1000.0, 0.4, 0.0, 0.0);
+        let h3 = sine(65_536, FS, 3000.0, 0.004, 0.0, 0.0);
+        let x: Vec<f32> = a.iter().zip(&h3).map(|(p, q)| (p + q) as f32).collect();
+        let thd = measure(MeasureKind::Thd, &x, DT).unwrap();
+        assert!((thd - 1.0).abs() < 0.1, "thd {thd}");
+        let an = Analysis::with_harmonics(&x, DT);
+        assert_eq!(an.get(MeasureKind::Thd), Some(thd));
+        let sinad = an.get(MeasureKind::Sinad).unwrap();
+        assert!((sinad - 40.0).abs() < 0.5, "sinad {sinad}");
+        let enob = an.get(MeasureKind::Enob).unwrap();
+        assert!((enob - (sinad - 1.76) / 6.02).abs() < 1e-9);
+        assert!(an.get(MeasureKind::Snr).unwrap() > 60.0);
+        // Not computed by `new`.
+        assert_eq!(Analysis::new(&x, DT).get(MeasureKind::Thd), None);
     }
 
     proptest! {

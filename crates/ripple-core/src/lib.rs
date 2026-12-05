@@ -1,5 +1,5 @@
 //! Shared types for Ripple: Hantek 6022BE hardware model, calibration, the
-//! `Device` trait, the lock-free sample stream, the software edge trigger and
+//! `Device` trait, the lock-free sample stream, the software triggers and
 //! the binary frame format sent to the UI.
 //!
 //! This crate must not depend on USB, UI or GPU crates (see

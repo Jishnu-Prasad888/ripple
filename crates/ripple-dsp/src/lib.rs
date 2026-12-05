@@ -6,8 +6,10 @@
 //! USB, UI or GPU crates. Hot-path functions take caller-owned output
 //! buffers or reusable state structs and do not allocate per call.
 
+pub mod analysis;
 pub mod autoset;
 pub mod decimate;
+pub mod decode;
 pub mod fft;
 pub mod math;
 pub mod measure;
