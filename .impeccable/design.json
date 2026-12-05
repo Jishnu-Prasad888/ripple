@@ -1,0 +1,878 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T16:11:56+00:00",
+  "title": "Design System: Ripple",
+  "extensions": {
+    "colorMeta": {
+      "screen": {
+        "role": "neutral",
+        "displayName": "Plot Black",
+        "canonical": "#08090b",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9cb",
+          "#eeeeef"
+        ]
+      },
+      "sunken": {
+        "role": "neutral",
+        "displayName": "Well",
+        "canonical": "#0d0e10",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "chrome": {
+        "role": "neutral",
+        "displayName": "Body",
+        "canonical": "#121316",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#414244",
+          "#606164",
+          "#818286",
+          "#a4a5a8",
+          "#c8c9cb",
+          "#eeeef0"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "#1a1c20",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404245",
+          "#5f6166",
+          "#808287",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#eeeef0"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#24262b",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404246",
+          "#5f6166",
+          "#808288",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#eeeef0"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#33363d",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#242528",
+          "#404247",
+          "#5e6168",
+          "#7f828a",
+          "#a2a5ab",
+          "#c7c9cd",
+          "#edeef1"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#e9eaec",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252526",
+          "#414243",
+          "#606163",
+          "#818284",
+          "#a4a5a6",
+          "#c9c9ca",
+          "#eeeeef"
+        ]
+      },
+      "text-dim": {
+        "role": "neutral",
+        "displayName": "Dim Ink",
+        "canonical": "#a0a4ab",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242528",
+          "#404246",
+          "#5e6167",
+          "#7f8288",
+          "#a2a5aa",
+          "#c7c9cd",
+          "#edeef0"
+        ]
+      },
+      "text-faint": {
+        "role": "neutral",
+        "displayName": "Faint Ink",
+        "canonical": "#858991",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#404247",
+          "#5e6168",
+          "#7f8289",
+          "#a2a5ab",
+          "#c7c9cd",
+          "#edeef1"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Instrument Blue",
+        "canonical": "#5c9dff",
+        "tonalRamp": [
+          "#020b1d",
+          "#0a2449",
+          "#18407b",
+          "#275fb0",
+          "#4981d6",
+          "#7aa6e9",
+          "#abcbfb",
+          "#ddf0ff"
+        ]
+      },
+      "run": {
+        "role": "secondary",
+        "displayName": "Run Green",
+        "canonical": "#34d17a",
+        "tonalRamp": [
+          "#001103",
+          "#00300f",
+          "#00531f",
+          "#007931",
+          "#009d52",
+          "#61bb81",
+          "#9edab0",
+          "#d7f9e0"
+        ]
+      },
+      "stop": {
+        "role": "secondary",
+        "displayName": "Stop Red",
+        "canonical": "#f25555",
+        "tonalRamp": [
+          "#1d0202",
+          "#48090c",
+          "#79161b",
+          "#ae252c",
+          "#d64d4c",
+          "#ed817c",
+          "#ffb2ac",
+          "#ffe2dd"
+        ]
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Amber Warn",
+        "canonical": "#f5a524",
+        "tonalRamp": [
+          "#160700",
+          "#3b1d00",
+          "#643500",
+          "#904f00",
+          "#b57100",
+          "#cf9a53",
+          "#e8c292",
+          "#ffebd0"
+        ]
+      },
+      "error": {
+        "role": "secondary",
+        "displayName": "Fault Red",
+        "canonical": "#ff5c5c",
+        "tonalRamp": [
+          "#1d0102",
+          "#49070c",
+          "#7b131a",
+          "#b0202a",
+          "#d84a4b",
+          "#ef807b",
+          "#ffb1ab",
+          "#ffe1dd"
+        ]
+      },
+      "ch1": {
+        "role": "tertiary",
+        "displayName": "CH1 Yellow",
+        "canonical": "#ffd43b",
+        "tonalRamp": [
+          "#120a00",
+          "#332200",
+          "#573e00",
+          "#7f5b00",
+          "#a27d00",
+          "#bea349",
+          "#dbc88d",
+          "#f9eecd"
+        ]
+      },
+      "ch2": {
+        "role": "tertiary",
+        "displayName": "CH2 Cyan",
+        "canonical": "#38d2f0",
+        "tonalRamp": [
+          "#000f14",
+          "#002c37",
+          "#004d5f",
+          "#007089",
+          "#0093ad",
+          "#5cb3c7",
+          "#9bd4e2",
+          "#d5f5fd"
+        ]
+      },
+      "math": {
+        "role": "tertiary",
+        "displayName": "Math Magenta",
+        "canonical": "#f064d8",
+        "tonalRamp": [
+          "#190115",
+          "#410838",
+          "#6d1460",
+          "#9d228c",
+          "#c44aaf",
+          "#dd7fca",
+          "#f4b0e4",
+          "#ffe0ff"
+        ]
+      },
+      "ref": {
+        "role": "tertiary",
+        "displayName": "Ref Grey",
+        "canonical": "#a6abb4",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232528",
+          "#3f4247",
+          "#5d6169",
+          "#7e828a",
+          "#a2a5ab",
+          "#c7c9ce",
+          "#edeef1"
+        ]
+      },
+      "cursor": {
+        "role": "neutral",
+        "displayName": "Cursor",
+        "canonical": "#eceef1",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "tag-ink": {
+        "role": "neutral",
+        "displayName": "Tag Ink",
+        "canonical": "#0b0c0e",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "screen-light": {
+        "role": "neutral",
+        "displayName": "Plot Black (light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "sunken-light": {
+        "role": "neutral",
+        "displayName": "Well (light)",
+        "canonical": "#e8eaed",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9ca",
+          "#eeeeef"
+        ]
+      },
+      "chrome-light": {
+        "role": "neutral",
+        "displayName": "Body (light)",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252526",
+          "#414243",
+          "#606163",
+          "#818284",
+          "#a4a5a6",
+          "#c9c9ca",
+          "#eeeeef"
+        ]
+      },
+      "raised-light": {
+        "role": "neutral",
+        "displayName": "Raised (light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "line-light": {
+        "role": "neutral",
+        "displayName": "Hairline (light)",
+        "canonical": "#dcdfe3",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242526",
+          "#404244",
+          "#5f6164",
+          "#808286",
+          "#a3a5a8",
+          "#c8c9cb",
+          "#eeeef0"
+        ]
+      },
+      "line-strong-light": {
+        "role": "neutral",
+        "displayName": "Strong Hairline (light)",
+        "canonical": "#c5c9cf",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242527",
+          "#404245",
+          "#5e6166",
+          "#7f8387",
+          "#a2a5a9",
+          "#c7c9cc",
+          "#edeef0"
+        ]
+      },
+      "text-light": {
+        "role": "neutral",
+        "displayName": "Ink (light)",
+        "canonical": "#16181b",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#242527",
+          "#404244",
+          "#5f6165",
+          "#808286",
+          "#a3a5a8",
+          "#c8c9cb",
+          "#eeeef0"
+        ]
+      },
+      "text-dim-light": {
+        "role": "neutral",
+        "displayName": "Dim Ink (light)",
+        "canonical": "#4f5560",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#23252a",
+          "#3e4249",
+          "#5c616c",
+          "#7d838d",
+          "#a1a5ae",
+          "#c6c9cf",
+          "#eceef2"
+        ]
+      },
+      "text-faint-light": {
+        "role": "neutral",
+        "displayName": "Faint Ink (light)",
+        "canonical": "#6b717a",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3e4248",
+          "#5c6269",
+          "#7d838b",
+          "#a1a5ac",
+          "#c6c9ce",
+          "#edeff1"
+        ]
+      },
+      "accent-light": {
+        "role": "primary",
+        "displayName": "Instrument Blue (light)",
+        "canonical": "#1f6be0",
+        "tonalRamp": [
+          "#010a21",
+          "#052251",
+          "#0e3d87",
+          "#195bc1",
+          "#3d7fe8",
+          "#72a5f8",
+          "#a5cbff",
+          "#daf0ff"
+        ]
+      },
+      "run-light": {
+        "role": "secondary",
+        "displayName": "Run Green (light)",
+        "canonical": "#15994f",
+        "tonalRamp": [
+          "#001003",
+          "#002f11",
+          "#005123",
+          "#007636",
+          "#319957",
+          "#70b884",
+          "#a6d7b2",
+          "#dbf7e1"
+        ]
+      },
+      "stop-light": {
+        "role": "secondary",
+        "displayName": "Stop Red (light)",
+        "canonical": "#d23434",
+        "tonalRamp": [
+          "#1d0202",
+          "#49090a",
+          "#7a1617",
+          "#af2426",
+          "#d74d47",
+          "#ed8178",
+          "#ffb2a9",
+          "#ffe2dc"
+        ]
+      },
+      "warn-light": {
+        "role": "secondary",
+        "displayName": "Amber Warn (light)",
+        "canonical": "#b86e00",
+        "tonalRamp": [
+          "#150700",
+          "#3a1d00",
+          "#633500",
+          "#8f4f00",
+          "#b37123",
+          "#ce9965",
+          "#e7c19d",
+          "#ffead5"
+        ]
+      },
+      "error-light": {
+        "role": "secondary",
+        "displayName": "Fault Red (light)",
+        "canonical": "#d23434",
+        "tonalRamp": [
+          "#1d0202",
+          "#49090a",
+          "#7a1617",
+          "#af2426",
+          "#d74d47",
+          "#ed8178",
+          "#ffb2a9",
+          "#ffe2dc"
+        ]
+      },
+      "ch1-light": {
+        "role": "tertiary",
+        "displayName": "CH1 Yellow (light)",
+        "canonical": "#b08400",
+        "tonalRamp": [
+          "#120a00",
+          "#332200",
+          "#583d00",
+          "#7f5a00",
+          "#a27c18",
+          "#bfa161",
+          "#dcc79b",
+          "#faedd4"
+        ]
+      },
+      "ch2-light": {
+        "role": "tertiary",
+        "displayName": "CH2 Cyan (light)",
+        "canonical": "#0a8aa6",
+        "tonalRamp": [
+          "#000e13",
+          "#002a36",
+          "#004a5c",
+          "#006d85",
+          "#318fa8",
+          "#70b0c4",
+          "#a5d2e0",
+          "#dbf4fc"
+        ]
+      },
+      "math-light": {
+        "role": "tertiary",
+        "displayName": "Math Magenta (light)",
+        "canonical": "#b52aa2",
+        "tonalRamp": [
+          "#190215",
+          "#400939",
+          "#6d1561",
+          "#9c238c",
+          "#c34bb0",
+          "#dc7fca",
+          "#f3b0e4",
+          "#ffe1ff"
+        ]
+      },
+      "ref-light": {
+        "role": "tertiary",
+        "displayName": "Ref Grey (light)",
+        "canonical": "#6b717b",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3e4248",
+          "#5c626a",
+          "#7d838c",
+          "#a1a5ad",
+          "#c6c9cf",
+          "#edeef2"
+        ]
+      },
+      "tag-ink-light": {
+        "role": "neutral",
+        "displayName": "Tag Ink (light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel page and sheet titles, brand word, Run/Stop key."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Control labels, list items, sheet prose."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Toolbar keys, buttons, segmented options, hints."
+      },
+      "label-strong": {
+        "displayName": "Label Strong",
+        "purpose": "Panel section titles, channel tag text."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Rail tab labels, gain notes."
+      },
+      "tag": {
+        "displayName": "Tag",
+        "purpose": "Measurement source tags and keycaps."
+      },
+      "value-readout": {
+        "displayName": "Value Readout",
+        "purpose": "Measurement table values (15px when tight)."
+      },
+      "value-tile": {
+        "displayName": "Value Tile",
+        "purpose": "Main line of a signal tile."
+      },
+      "value-control": {
+        "displayName": "Value Control",
+        "purpose": "Stepper values."
+      },
+      "value-small": {
+        "displayName": "Value Small",
+        "purpose": "Toolbar facts and readout chips."
+      },
+      "value-micro": {
+        "displayName": "Value Micro",
+        "purpose": "Statistics, axis labels, decoded hex."
+      }
+    },
+    "shadows": [
+      {
+        "name": "popover",
+        "value": "0 12px 32px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.28)",
+        "purpose": "Toolbar badge popovers (dark)."
+      },
+      {
+        "name": "popover-light",
+        "value": "0 12px 32px rgb(20 24 30 / 0.16), 0 2px 6px rgb(20 24 30 / 0.08)",
+        "purpose": "Toolbar badge popovers (light)."
+      },
+      {
+        "name": "sheet",
+        "value": "0 18px 50px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3)",
+        "purpose": "Floating sheets and the command palette (dark)."
+      },
+      {
+        "name": "sheet-light",
+        "value": "0 18px 50px rgb(20 30 40 / 0.18), 0 2px 6px rgb(20 30 40 / 0.1)",
+        "purpose": "Floating sheets and the command palette (light)."
+      },
+      {
+        "name": "segment-on",
+        "value": "inset 0 0 0 1px var(--line-strong), 0 1px 2px rgb(0 0 0 / 0.25)",
+        "purpose": "Selected option in a segmented control."
+      },
+      {
+        "name": "focus",
+        "value": "0 0 0 1px var(--chrome), 0 0 0 3px color-mix(in srgb, var(--accent) 75%, transparent)",
+        "purpose": "Every keyboard focus."
+      },
+      {
+        "name": "state-led",
+        "value": "0 0 0 3px color-mix(in srgb, currentColor 22%, transparent)",
+        "purpose": "Halo on the toolbar state LED."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration",
+        "value": "140ms",
+        "purpose": "Every hover, state change, panel collapse, switch and sheet transition."
+      },
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The one decelerating curve for all interface transitions."
+      },
+      {
+        "name": "popover-in",
+        "value": "opacity 0 to 1, translateY(-3px) to 0, 140ms",
+        "purpose": "Badge popover entrance."
+      },
+      {
+        "name": "sheet-in",
+        "value": "opacity 0 to 1, translateY(-6px) to 0, 140ms",
+        "purpose": "Sheet and palette entrance."
+      },
+      {
+        "name": "rec-blink",
+        "value": "1.6s steps(1) infinite, 35% opacity at half",
+        "purpose": "Recording dot only."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "transition-duration: 0ms; animation-duration: 0ms",
+        "purpose": "Applied to everything under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "toolbar-fit",
+        "value": "StatusBar.fit() levels 1-5 by measured width",
+        "purpose": "The toolbar drops content by priority instead of wrapping; no CSS breakpoints."
+      }
+    ],
+    "layout": {
+      "toolbar": "44px",
+      "panelPage": "320px",
+      "rail": "64px",
+      "plotGutters": "24px left/right, 22px top, 52px bottom",
+      "measurementCellMin": "200px",
+      "controlHeight": "28px",
+      "iconSize": "16px, 1.7 stroke, 24-unit grid"
+    }
+  },
+  "components": [
+    {
+      "name": "Run/Stop Key",
+      "kind": "button",
+      "refersTo": "run-key-live",
+      "description": "The lit transport key: solid green while acquiring, solid red when stopped. The only solid state fill.",
+      "html": "<div class=\"ds-row\"><button class=\"ds-run is-live\"><span class=\"ds-lamp\"></span>Run / Stop</button><button class=\"ds-run\"><span class=\"ds-lamp\"></span>Run / Stop</button></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-row{display:flex;gap:8px;padding:12px;background:var(--chrome)}.ds-run{display:inline-flex;align-items:center;gap:8px;height:32px;min-width:112px;padding:0 14px 0 12px;border:1px solid transparent;border-radius:var(--r-s);background:var(--stop);color:#190505;font:650 14px/1 var(--ui);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),border-color var(--dur) var(--ease);}.ds-run.is-live{background:var(--run);color:#06120b}.ds-run:hover{background:color-mix(in srgb,var(--stop) 88%,white)}.ds-run.is-live:hover{background:color-mix(in srgb,var(--run) 88%,white)}.ds-run:focus-visible{outline:none;box-shadow:var(--focus)}.ds-lamp{width:8px;height:8px;border-radius:50%;background:currentColor;opacity:.55}.is-live .ds-lamp{opacity:.9}"
+    },
+    {
+      "name": "Transport Button",
+      "kind": "button",
+      "refersTo": "button-transport",
+      "description": "Raised secondary key in the toolbar (Single, Auto-set) and in panels (small button).",
+      "html": "<div class=\"ds-row\"><button class=\"ds-btn\">Single</button><button class=\"ds-btn\">Auto-set</button><button class=\"ds-btn is-on\">Roll</button></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-row{display:flex;gap:4px;padding:12px;background:var(--chrome)}.ds-btn{height:28px;padding:0 11px;border:1px solid var(--line-strong);border-radius:var(--r-s);background:var(--raised);color:var(--text);font:550 13px/1 var(--ui);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),border-color var(--dur) var(--ease);}.ds-btn:hover{border-color:color-mix(in srgb,var(--text-faint) 70%,var(--line-strong));background:color-mix(in srgb,var(--raised) 80%,var(--text) 6%)}.ds-btn:focus-visible{outline:none;box-shadow:var(--focus)}.ds-btn.is-on{border-color:color-mix(in srgb,var(--accent) 50%,transparent);background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}"
+    },
+    {
+      "name": "State Pill",
+      "kind": "chip",
+      "refersTo": "",
+      "description": "Toolbar acquisition state as a tinted pill with an LED; tone follows run, stop, warn or paused.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-state\" style=\"--tone:var(--run)\"><span class=\"ds-led\"></span>Triggered</span><span class=\"ds-state\" style=\"--tone:var(--warn)\"><span class=\"ds-led\"></span>Waiting</span><span class=\"ds-state\" style=\"--tone:var(--stop)\"><span class=\"ds-led\"></span>Stopped</span></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-row{display:flex;gap:8px;padding:12px;background:var(--chrome)}.ds-state{display:inline-flex;align-items:center;gap:8px;height:28px;min-width:112px;padding:0 12px 0 10px;border-radius:var(--r-s);border:1px solid color-mix(in srgb,var(--tone) 34%,transparent);background:color-mix(in srgb,var(--tone) 12%,transparent);color:var(--tone);font:650 13px/1 var(--ui);letter-spacing:.01em}.ds-led{width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}"
+    },
+    {
+      "name": "Stepper",
+      "kind": "input",
+      "refersTo": "stepper",
+      "description": "Sunken numeric control with step keys and a mono value; focus turns the border accent.",
+      "html": "<div class=\"ds-wrap\"><div class=\"ds-stepper\" tabindex=\"0\"><button class=\"ds-step\" aria-label=\"Decrease\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M5 12h14\"/></svg></button><span class=\"ds-val\">1 V/div</span><button class=\"ds-step\" aria-label=\"Increase\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M5 12h14M12 5v14\"/></svg></button></div></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-wrap{padding:12px;background:var(--chrome)}.ds-stepper{display:grid;grid-template-columns:26px 1fr 26px;align-items:center;width:150px;height:28px;border:1px solid var(--line-strong);border-radius:var(--r-s);background:var(--sunken);overflow:hidden;transition:border-color var(--dur) var(--ease)}.ds-stepper:hover{border-color:color-mix(in srgb,var(--text-faint) 70%,var(--line-strong))}.ds-stepper:focus-within,.ds-stepper:focus{outline:none;border-color:var(--accent)}.ds-step{display:flex;align-items:center;justify-content:center;height:100%;border:0;background:transparent;color:var(--text-faint);cursor:pointer}.ds-step:hover{color:var(--text);background:var(--hover)}.ds-val{text-align:center;font:500 13px/1 var(--mono);color:var(--text);font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "input",
+      "refersTo": "segmented",
+      "description": "Sunken track of options; the chosen option is raised with an inset hairline.",
+      "html": "<div class=\"ds-wrap\"><div class=\"ds-seg\"><button class=\"ds-sb on\">DC</button><button class=\"ds-sb\">AC</button></div></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-wrap{padding:12px;background:var(--chrome)}.ds-seg{display:inline-flex;padding:2px;gap:2px;border-radius:var(--r-s);background:var(--sunken);border:1px solid var(--line-strong)}.ds-sb{height:22px;padding:0 9px;border:0;border-radius:3px;background:transparent;color:var(--text-dim);font:550 12px/1 var(--ui);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}.ds-sb:hover{color:var(--text);background:var(--hover)}.ds-sb:focus-visible{outline:none;box-shadow:var(--focus)}.ds-sb.on{background:var(--raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 2px rgb(0 0 0/.25)}"
+    },
+    {
+      "name": "Tab Rail",
+      "kind": "nav",
+      "refersTo": "rail-tab",
+      "description": "Vertical icon rail beside the panel page; the active tab takes an accent tint.",
+      "html": "<nav class=\"ds-rail\"><button class=\"ds-tab on\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4\"/></svg><span>Vertical</span></button><button class=\"ds-tab\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4\"/></svg><span>Horizontal</span></button><button class=\"ds-tab\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 18h6V6h10\"/></svg><span>Trigger</span></button></nav>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-rail{display:flex;flex-direction:column;align-items:center;gap:2px;width:64px;padding:8px 0;background:color-mix(in srgb,var(--chrome) 70%,var(--sunken))}.ds-tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:58px;height:50px;border:0;border-radius:var(--r-m);background:transparent;color:var(--text-faint);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}.ds-tab span{font:600 11px/1 var(--ui);letter-spacing:.01em}.ds-tab:hover{background:var(--hover);color:var(--text)}.ds-tab:focus-visible{outline:none;box-shadow:var(--focus)}.ds-tab.on{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--text)}.ds-tab.on svg{color:var(--accent)}"
+    },
+    {
+      "name": "Channel Card",
+      "kind": "card",
+      "refersTo": "channel-card",
+      "description": "Raised per-channel container with a solid colour tag, gain note and channel-coloured switch.",
+      "html": "<div class=\"ds-wrap\"><div class=\"ds-card selected\" style=\"--ch:var(--ch1)\"><div class=\"ds-head\"><span class=\"ds-tag\">CH1</span><span class=\"ds-gain\">gain ×1</span><span class=\"ds-sw on\"><span></span></span></div><div class=\"ds-rowc\"><span>Coupling</span><span class=\"ds-seg\"><b>DC</b><i>AC</i></span></div></div></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-wrap{padding:12px;background:var(--chrome);width:300px}.ds-card{border:1px solid var(--line);border-radius:var(--r-m);background:var(--raised);padding:0 10px 10px;transition:border-color var(--dur) var(--ease)}.ds-card.selected{border-color:color-mix(in srgb,var(--ch) 55%,var(--line))}.ds-head{display:flex;align-items:center;gap:8px;height:40px}.ds-tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;background:var(--ch);color:#0b0c0e;font:700 12px/1 var(--ui);letter-spacing:.02em}.ds-gain{flex:1;text-align:right;font:500 11px/1 var(--ui);color:var(--text-faint)}.ds-sw{position:relative;width:32px;height:18px;border-radius:9px;border:1px solid var(--ch);background:var(--ch)}.ds-sw span{position:absolute;top:2px;left:16px;width:12px;height:12px;border-radius:50%;background:var(--chrome)}.ds-rowc{display:flex;justify-content:space-between;align-items:center;min-height:28px;color:var(--text-dim);font:450 13px/1.2 var(--ui)}.ds-seg{display:inline-flex;padding:2px;gap:2px;border-radius:var(--r-s);background:var(--sunken);border:1px solid var(--line-strong)}.ds-seg b,.ds-seg i{font:550 12px/22px var(--ui);padding:0 9px;border-radius:3px;font-style:normal}.ds-seg b{background:var(--raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--line-strong)}"
+    },
+    {
+      "name": "Signal Tile",
+      "kind": "custom",
+      "refersTo": "signal-tile",
+      "description": "Signature two-line settings tile under the plot (canvas-drawn in the build): colour block, mono setting, Inter details.",
+      "html": "<div class=\"ds-bar\"><div class=\"ds-tile sel\" style=\"--c:var(--ch1)\"><span class=\"ds-blk\">CH1</span><span class=\"ds-lines\"><b>1 V/div</b><i>2.00 V · DC · ×1</i></span></div><div class=\"ds-tile\" style=\"--c:var(--ch2)\"><span class=\"ds-blk\">CH2</span><span class=\"ds-lines\"><b>1 V/div</b><i>−2.00 V · DC · <em>zoom ×2</em></i></span></div><div class=\"ds-tile\" style=\"--c:var(--raised)\"><span class=\"ds-blk ds-time\">Time</span><span class=\"ds-lines\"><b>200 µs/div</b><i>delay 0.000 s</i></span></div></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-bar{display:flex;gap:8px;padding:12px;background:var(--screen)}.ds-tile{display:flex;align-items:stretch;height:40px;padding:2px;border:1px solid var(--line);border-radius:5px;background:color-mix(in srgb,var(--screen) 90%,transparent);cursor:pointer;transition:border-color var(--dur) var(--ease)}.ds-tile.sel{background:var(--raised);border-color:var(--c)}.ds-tile:hover{border-color:var(--line-strong)}.ds-blk{display:flex;align-items:center;justify-content:center;min-width:34px;padding:0 8px;border-radius:3.5px;background:var(--c);color:#0b0c0e;font:650 12px/1 var(--ui)}.ds-time{color:var(--text-dim)}.ds-lines{display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 10px}.ds-lines b{font:500 13.5px/1 var(--mono);color:var(--text)}.ds-lines i{font:500 11px/1 var(--ui);font-style:normal;color:var(--text-dim)}.ds-lines em{font-style:normal;color:var(--warn)}"
+    },
+    {
+      "name": "Measurement Cell",
+      "kind": "custom",
+      "refersTo": "measurement-cell",
+      "description": "One cell of the compact measurement table: source tag, name, right-aligned mono value, optional stats.",
+      "html": "<div class=\"ds-strip\"><div class=\"ds-cell\" style=\"--c:var(--ch1)\"><span class=\"ds-h\"><span class=\"ds-t\">1</span>Freq</span><span class=\"ds-v\">999.8 Hz</span></div><div class=\"ds-cell\" style=\"--c:var(--ch2)\"><span class=\"ds-h\"><span class=\"ds-t\">2</span>Duty</span><span class=\"ds-v\">50.0 %</span></div></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-strip{display:grid;grid-template-columns:repeat(2,200px);background:var(--chrome);border-top:1px solid var(--line)}.ds-cell{display:flex;justify-content:space-between;align-items:baseline;padding:7px 14px;border-right:1px solid var(--line)}.ds-h{display:flex;align-items:center;gap:8px;font:500 13px/1 var(--ui);color:var(--text-dim)}.ds-t{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 3px;border-radius:3px;background:var(--c);color:#0b0c0e;font:700 10.5px/1 var(--ui)}.ds-v{font:500 16px/1.2 var(--mono);letter-spacing:-.01em;color:var(--text);font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Sheet",
+      "kind": "card",
+      "refersTo": "sheet",
+      "description": "Floating raised panel for tools and settings, with the sheet shadow and a sunken field.",
+      "html": "<div class=\"ds-sheet\"><div class=\"ds-sh\"><h3>Save capture</h3></div><div class=\"ds-sbody\"><label class=\"ds-fl\">Notes<textarea class=\"ds-field\" rows=\"2\"></textarea></label><div class=\"ds-act\"><button class=\"ds-ghost\">Cancel</button><button class=\"ds-primary\">Save</button></div></div></div>",
+      "css": ":root{--screen:#08090b;--sunken:#0d0e10;--chrome:#121316;--raised:#1a1c20;--line:#24262b;--line-strong:#33363d;--text:#e9eaec;--text-dim:#a0a4ab;--text-faint:#858991;--accent:#5c9dff;--run:#34d17a;--stop:#f25555;--warn:#f5a524;--error:#ff5c5c;--ch1:#ffd43b;--ch2:#38d2f0;--math:#f064d8;--ui:\"Inter Variable\",\"Inter\",system-ui,sans-serif;--mono:\"JetBrains Mono Variable\",\"JetBrains Mono\",ui-monospace,monospace;--r-s:5px;--r-m:7px;--dur:140ms;--ease:cubic-bezier(0.16,1,0.3,1);--hover:color-mix(in srgb,var(--text) 6%,transparent);--focus:0 0 0 1px var(--chrome),0 0 0 3px color-mix(in srgb,var(--accent) 75%,transparent)}.ds-sheet{width:380px;background:var(--raised);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 18px 50px rgb(0 0 0/.45),0 2px 6px rgb(0 0 0/.3);color:var(--text);font:450 13px/1.4 var(--ui)}.ds-sh{padding:10px 10px 4px 16px}.ds-sh h3{margin:0;font:700 14px/1.4 var(--ui)}.ds-sbody{padding:4px 16px 16px}.ds-fl{display:flex;flex-direction:column;gap:5px;color:var(--text-dim);font:600 12px/1.4 var(--ui)}.ds-field{padding:7px 9px;border:1px solid var(--line-strong);border-radius:var(--r-s);background:var(--sunken);color:var(--text);font:450 13px/1.4 var(--ui)}.ds-field:focus{outline:none;border-color:var(--accent)}.ds-act{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}.ds-ghost,.ds-primary{height:30px;padding:0 12px;border-radius:var(--r-s);font:550 13px/1 var(--ui);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),border-color var(--dur) var(--ease);}.ds-ghost{border:1px solid var(--line-strong);background:transparent;color:var(--text-dim)}.ds-ghost:hover{color:var(--text);background:var(--hover)}.ds-primary{border:1px solid transparent;background:color-mix(in srgb,var(--accent) 70%,#000);color:#fff}.ds-primary:hover{background:color-mix(in srgb,var(--accent) 80%,#000)}.ds-ghost:focus-visible,.ds-primary:focus-visible{outline:none;box-shadow:var(--focus)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Bench Instrument",
+    "overview": "**Creative North Star: \"The Bench Instrument\"**\n\nRipple looks like the front panel of a modern bench oscilloscope, drawn with the restraint of a good desktop tool. The waveform owns the window; everything else is a stack of quiet grey surfaces that step up in lightness as they move away from the signal, held together by one-pixel hairlines and small, consistent radii. The conventions of the category are embraced, not reinterpreted: a lit Run/Stop key, a row of channel-coloured settings tiles under the plot, a vertical tab rail beside one control page, a compact measurement table.\n\nDensity is that of a professional instrument: 28 px controls, 12 to 13 px Inter labels, and every live number set in JetBrains Mono so changing figures never shift. Colour is rationed by meaning. Channel colours belong to the signals and to whatever names a signal; green, red and amber belong to instrument state; one blue marks focus and selection. Nothing else is coloured.\n\nDark is the default, with a light theme that mirrors every role rather than inverting it: the plot becomes white paper, the traces darken to stay legible, the surface order holds.",
+    "keyCharacteristics": [
+      "Layered neutral greys, darkest at the plot, lightest on raised controls.",
+      "Hairline borders and 3 to 8 px radii; no decorative shadows on resting surfaces.",
+      "One UI accent (blue) for focus and selection only.",
+      "Inter for every name; JetBrains Mono for every live value.",
+      "Channel identity carried by a solid colour tag with a text label, never hue alone.",
+      "140 ms transitions on a decelerating curve; all of it off under reduced motion."
+    ],
+    "rules": [
+      {
+        "name": "The Meaning-Only Colour Rule",
+        "body": "Every coloured pixel is a signal (channel colour), a state (run, stop, warn, error) or the user's focus (accent). If it is none of these it is grey.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Accent Rule",
+        "body": "Blue marks focus and selection, plus the three uses the build gives it: the paused state, a sheet's primary action and the brand mark. Selected channel things take the channel's colour, not blue.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tinted State Rule",
+        "body": "State is shown as a tinted fill (11 to 16% of the colour) with a 34 to 55% border and full-strength text, except the Run/Stop key, which is solid because it is the one control read from across the bench.",
+        "section": "colors"
+      },
+      {
+        "name": "The Names-and-Numbers Rule",
+        "body": "If it changes while the scope runs, or it is decoded data, it is JetBrains Mono. If it names something, it is Inter. Unit keys inside a value line (the \"min\", \"max\" of statistics) return to Inter.",
+        "section": "typography"
+      },
+      {
+        "name": "The No-Caps Rule",
+        "body": "Labels are sentence case at normal tracking. The only uppercase in the build is decoded-data flags in the decode table.",
+        "section": "typography"
+      },
+      {
+        "name": "The Plot-Keeps-the-Rest Rule",
+        "body": "Nothing claims width or height from the plot except the toolbar, the measurement table and the panel; overlays live inside the plot's gutters.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat-at-Rest Rule",
+        "body": "If it does not float over the window, it has no shadow; it gets its separation from a surface step and a hairline.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Nested Radius Rule",
+        "body": "A tag inside a tile insets 2 px and drops its radius by about 2 px (tile 5, block 3.5; chip 4, tag 3), so corners stay concentric.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "**Do** step surfaces by lightness in the fixed order screen, sunken, chrome, raised, and separate them with 1 px hairlines.",
+      "**Do** set every value that changes while running, and all decoded data, in JetBrains Mono with tabular figures; set every name in Inter.",
+      "**Do** keep every control 28 px tall, with 5 px radius, and 7 px on containers.",
+      "**Do** carry channel identity with a solid colour tag that also says CH1, CH2, M or R, never with colour alone.",
+      "**Do** show state as a tinted fill, a stronger border and full-strength text; reserve the solid fill for the Run/Stop key.",
+      "**Do** use 140 ms on `cubic-bezier(0.16, 1, 0.3, 1)` for interface transitions, and honour reduced motion.",
+      "**Do** mirror every role in the light theme, deepening channel colours so traces hold contrast on white."
+    ],
+    "donts": [
+      "**Don't** use the blue accent for anything beyond focus, selection, the paused state, a sheet's primary action and the brand mark.",
+      "**Don't** colour a surface, border or text that is not a signal, a state or focus.",
+      "**Don't** put shadows on resting surfaces; only floating popovers and sheets lift.",
+      "**Don't** build a long scrolling form, rounded cards with coloured side bars, or a flat text-only toolbar.",
+      "**Don't** add animation to the plot, the overlay or anything redrawn each frame.",
+      "**Don't** use uppercase labels or letter-spaced kickers; labels are sentence case."
+    ]
+  }
+}
