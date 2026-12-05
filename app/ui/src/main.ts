@@ -72,6 +72,8 @@ async function main(): Promise<void> {
   // Draw text only once the bundled faces are ready, so canvas readouts use them.
   await document.fonts.ready;
   await app.start();
+  // Dev builds expose the app for scripted UI checks (Playwright screenshots).
+  if (import.meta.env.DEV) (window as unknown as { __ripple: unknown }).__ripple = { app, actions: byId };
   if (backend.kind === "mock") app.toast("Demo mode: synthetic signals from the in-browser mock engine", "info");
 }
 

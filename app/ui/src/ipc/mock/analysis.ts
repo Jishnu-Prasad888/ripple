@@ -32,7 +32,7 @@ export class EyeAccumulator {
 
   /**
    * Add samples `v(t)` at absolute times `t0 + i·dt`. `phase0` is an absolute
-   * time of a bit boundary (the eye's centre crossing), `ui` the bit period.
+   * time that maps to 0 UI (a bit centre), `ui` the bit period.
    */
   add(sample: (i: number) => number, n: number, t0: number, dt: number, phase0: number, ui: number, v0: number, dv: number, decay = 0.85): void {
     const c = this.counts;

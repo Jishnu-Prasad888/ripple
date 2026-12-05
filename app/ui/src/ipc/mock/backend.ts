@@ -146,6 +146,9 @@ export function normaliseSettings(input: Settings): Settings {
   return s;
 }
 
+/** Eye density width (columns over 2 UI): independent of the screen so sparse folds still fill. */
+const EYE_COLS = 200;
+
 export class MockBackend implements Backend {
   readonly kind = "mock" as const;
 
@@ -512,14 +515,15 @@ export class MockBackend implements Backend {
       const vpd = s.channels[src].voltsPerDiv;
       const v0 = -4 * vpd - s.channels[src].offset;
       const dv = (8 * vpd) / this.eye.h;
-      this.eye.reset(cols, JSON.stringify([a.eye, s.channels[src], cols, s.timebase]));
+      this.eye.reset(EYE_COLS, JSON.stringify([a.eye, s.channels[src], s.timebase]));
       if (fresh || !this.eyeFilled) {
         this.eyeFilled = true;
         const n = Math.min(Math.round((rec.tEnd - rec.tBegin) * rec.rate), 40000);
         const dt = (rec.tEnd - rec.tBegin) / n;
         const t0 = rec.tTrig + rec.tBegin;
-        // The PRBS starts at a bit boundary, so absolute 0 is one.
-        this.eye.add((i) => this.model.sample(src, Math.round((t0 + i * dt) * rec.rate), rec.rate, cs, range), n, t0, dt, 0, ui, v0, dv);
+        // The PRBS starts at a bit boundary at absolute 0, so bit centres are at ui/2:
+        // 0 UI is the sampling point, crossings fall at ±0.5 UI.
+        this.eye.add((i) => this.model.sample(src, Math.round((t0 + i * dt) * rec.rate), rec.rate, cs, range), n, t0, dt, ui / 2 + this.model.crossingDelay(src as 0 | 1), ui, v0, dv);
       }
       w.section(SectionKind.Density, src, 0, [[this.eye.w, this.eye.h, -ui, (2 * ui) / this.eye.w, v0, dv], this.eye.counts]);
       this.eyeStatus = { bitRate, ui };

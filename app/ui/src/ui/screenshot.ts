@@ -29,7 +29,7 @@ export function renderScreenshot(app: App, cssW: number, cssH: number, opts: Scr
   glc.width = l.width;
   glc.height = l.height;
   const r = new Renderer(glc, { preserveDrawingBuffer: true });
-  r.draw({ settings: s, frame: app.frame, view: app.view, palette: p, layout: l, now: performance.now() });
+  r.draw({ settings: s, frame: app.frame, view: app.view, palette: p, layout: l, now: performance.now(), extras: app.extras });
 
   const ovc = document.createElement("canvas");
   ovc.width = l.width;
@@ -45,6 +45,9 @@ export function renderScreenshot(app: App, cssW: number, cssH: number, opts: Scr
     spectrum: r.spectrum,
     sampleAt: (ch, t) => r.sampleAt(app.frame, ch, t),
     print: true,
+    extras: app.extras,
+    mask: app.maskCounts,
+    maskFailColumns: r.maskFailColumns,
   });
 
   const d = scale;

@@ -121,6 +121,12 @@ export class SignalModel {
     if (eye.enabled && !this.drive[eye.source]) this.drive[eye.source] = prbsTraffic(eye.source, EYE_BIT_RATE);
   }
 
+  /** Delay from a driven bit boundary to its mid-level crossing (the edges are RC-shaped). */
+  crossingDelay(ch: 0 | 1): number {
+    const d = this.drive[ch];
+    return d ? d.tau * Math.LN2 : 0;
+  }
+
   private dc(ch: 0 | 1): number {
     const d = this.drive[ch];
     return d ? d.vHigh / 2 : this.models[ch].dc;

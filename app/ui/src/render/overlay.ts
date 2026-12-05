@@ -1,5 +1,6 @@
 // 2D canvas overlay above the WebGL canvas: scale readouts, ground / trigger
-// markers, cursors with readouts, spectrum axes and peak labels. Records hit
+// markers, cursors with readouts, spectrum axes and peak labels, the zoom
+// region, decoder lanes, the histogram, mask and eye readouts. Records hit
 // regions for the interaction layer.
 //
 // It is redrawn only when something it shows changes (settings, status, view,
@@ -7,24 +8,39 @@
 // cursors, spectrum peaks), so text formatting stays off the steady-state path.
 
 import { MEASURE_INFO, zoomWording } from "../ipc/defaults";
-import type { Frame } from "../ipc/frame";
+import { annotationAt, annotationCount, histogramView, type Annotation, type Frame } from "../ipc/frame";
 import { FrameFlag, REF_SLOTS, type Settings, type Status } from "../ipc/types";
+import {
+  annotationStyle,
+  annotationTexts,
+  decoderBits,
+  decoderColorChannel,
+  decoderName,
+  sourceName,
+  triggerModeText,
+  triggerSummary,
+  triggerUsesLevel,
+} from "../state/describe";
+import type { Extras } from "../state/extras";
 import type { ViewState } from "../state/view";
 import { formatScale, formatSI } from "../util/si";
 import {
   channelScale,
+  detailWindow,
   DIV_X,
   FFT_DB_PER_DIV,
   FFT_DB_TOP,
   FFT_DIV_Y,
   GUTTER,
-  timeToX,
+  mainWindow,
   voltsToY,
+  winToX,
+  zoomWindow,
   type Layout,
   type Rect,
 } from "./layout";
 import type { SpectrumInfo } from "./renderer";
-import { channelColor, rgbCss, type Palette } from "./theme";
+import { channelColor, hexToRgb, rgbCss, type Palette } from "./theme";
 
 export type HitKind =
   | "ground"
@@ -34,7 +50,10 @@ export type HitKind =
   | "cursor-t1"
   | "cursor-v0"
   | "cursor-v1"
-  | "readout";
+  | "readout"
+  | "zoom-region"
+  | "zoom-l"
+  | "zoom-r";
 
 export interface Hit {
   kind: HitKind;
@@ -59,6 +78,12 @@ export interface OverlayInput {
   sampleAt: (ch: number, t: number) => number | null;
   /** Print mode for screenshots: skip interactive affordances. */
   print?: boolean;
+  /** Latest decoder lanes, histogram and eye density. */
+  extras?: Extras;
+  /** Mask counts since the last reset. */
+  mask?: { tested: number; failed: number } | null;
+  /** Columns of the current frame outside the mask. */
+  maskFailColumns?: number;
 }
 
 export const UI_FONT = '"Barlow Semi Condensed", system-ui, sans-serif';
@@ -137,14 +162,19 @@ export class Overlay {
     ctx.textBaseline = "middle";
 
     if (!s.display.xy) {
+      if (l.zoom) this.drawZoomRegion(o, l.zoom);
+      this.drawHistogram(o);
+      this.drawLanes(o);
       this.drawRefMarkers(o);
       this.drawGroundMarkers(o);
       this.drawTriggerMarkers(o);
       this.drawCursors(o);
+      this.drawMaskReadout(o);
     } else if (l.xy) {
       this.drawXyLabels(o, l.xy);
     }
     if (l.fft) this.drawSpectrumAxes(o, l.fft);
+    if (l.eye) this.drawEyeAxes(o, l.eye);
     this.drawReadouts(o);
     this.drawNotices(o);
   }
@@ -196,7 +226,7 @@ export class Overlay {
 
   private drawGroundMarkers(o: OverlayInput): void {
     const { settings: s, layout: l } = o;
-    const r = l.yt;
+    const r = l.detail;
     const list: number[] = [];
     if (s.math.enabled) list.push(2);
     // Selected channel last so its marker is on top.
@@ -215,7 +245,7 @@ export class Overlay {
 
   private drawRefMarkers(o: OverlayInput): void {
     const { layout: l, view } = o;
-    const r = l.yt;
+    const r = l.detail;
     const ctx = this.ctx;
     for (let slot = 0; slot < REF_SLOTS; slot++) {
       const ref = view.refs[slot];
@@ -230,17 +260,32 @@ export class Overlay {
 
   private drawTriggerMarkers(o: OverlayInput): void {
     const { settings: s, layout: l, view } = o;
-    const r = l.yt;
+    const dr = l.detail;
     const ctx = this.ctx;
     const d = this.dpr;
     const src = s.trigger.source;
     const color = channelColor(this.p, src);
     const { vpd, offset } = channelScale(s, src);
-    const raw = voltsToY(r, vpd, offset, s.trigger.level);
-    const { y, dir } = this.clampY(r, raw);
-    const x = r.x + r.w + 1 * d;
-    this.flag(x, y, -1, color, "T", dir);
-    this.hit("trig-level", x - 2 * d, y - 9 * d, 24 * d, 18 * d, src, "level");
+    const raw = voltsToY(dr, vpd, offset, s.trigger.level);
+    const ttype = s.trigger.type ?? "edge";
+    const x = dr.x + dr.w + 1 * d;
+    if (triggerUsesLevel(s)) {
+      const { y, dir } = this.clampY(dr, raw);
+      this.flag(x, y, -1, color, "T", dir);
+      this.hit("trig-level", x - 2 * d, y - 9 * d, 24 * d, 18 * d, src, "level");
+    } else if (ttype === "runt" || ttype === "slope") {
+      // Two thresholds of their own: H and L flags (wheel / double-click to edit).
+      const th = ttype === "runt" ? s.trigger.runt : s.trigger.slope;
+      for (const [v, label, f] of [
+        [th.high, "H", `${ttype}-high`],
+        [th.low, "L", `${ttype}-low`],
+      ] as const) {
+        const { y, dir } = this.clampY(dr, voltsToY(dr, vpd, offset, v));
+        this.flag(x, y, -1, color, label, dir);
+        this.hit("readout", x - 2 * d, y - 9 * d, 24 * d, 18 * d, src, f);
+      }
+    }
+    const r = l.yt;
 
     if (view.dragging === "trigger-level" && !o.print) {
       ctx.save();
@@ -249,16 +294,16 @@ export class Overlay {
       ctx.setLineDash([4 * d, 4 * d]);
       ctx.lineWidth = d;
       ctx.beginPath();
-      ctx.moveTo(r.x, Math.round(raw) + 0.5);
-      ctx.lineTo(r.x + r.w, Math.round(raw) + 0.5);
+      ctx.moveTo(dr.x, Math.round(raw) + 0.5);
+      ctx.lineTo(dr.x + dr.w, Math.round(raw) + 0.5);
       ctx.stroke();
       ctx.restore();
-      this.label(r.x + r.w - 8 * d, raw - 11 * d, formatSI(s.trigger.level, "V", { sig: 3 }), color, "right");
+      this.label(dr.x + dr.w - 8 * d, raw - 11 * d, formatSI(s.trigger.level, "V", { sig: 3 }), color, "right");
     }
 
     // Trigger point (time zero) along the top edge.
     if (o.frame && o.frame.flags & FrameFlag.ROLL) return;
-    const tx = timeToX(r, s, 0);
+    const tx = winToX(r, mainWindow(s), 0);
     const ty = r.y - 2 * d;
     ctx.fillStyle = color;
     const sz = 6 * d;
@@ -309,7 +354,8 @@ export class Overlay {
     const { settings: s, layout: l, view } = o;
     const c = view.cursors;
     if (c.mode === "off") return;
-    const r = l.yt;
+    const r = l.detail;
+    const win = detailWindow(s);
     const ctx = this.ctx;
     const d = this.dpr;
     const color = this.p.cursor;
@@ -322,7 +368,7 @@ export class Overlay {
 
     if (c.mode === "time" || c.mode === "track") {
       for (let i = 0; i < 2; i++) {
-        const x = Math.round(timeToX(r, s, c.t[i] as number)) + 0.5;
+        const x = Math.round(winToX(r, win, c.t[i] as number)) + 0.5;
         ctx.strokeStyle = color;
         ctx.globalAlpha = 0.7;
         ctx.beginPath();
@@ -346,7 +392,7 @@ export class Overlay {
         [c.t[1], v1],
       ] as const) {
         if (v === null) continue;
-        const x = timeToX(r, s, t);
+        const x = winToX(r, win, t);
         const y = voltsToY(r, vpd, offset, v);
         ctx.strokeStyle = chColor;
         ctx.lineWidth = 1.5 * d;
@@ -527,12 +573,19 @@ export class Overlay {
     let rx = l.yt.x + l.yt.w + 6 * d;
     const t = s.trigger;
     const edge = t.edge === "rising" ? "↑" : "↓";
-    const mode = t.mode === "auto" ? "Auto" : t.mode === "normal" ? "Normal" : "Single";
-    rx -=
-      this.chip(rx, y, p.channels[t.source], `Trig CH${t.source + 1} ${edge}`, formatSI(t.level, "V", { sig: 3 }), [[mode, p.textDim]], "right", false, "level", t.source) + gap;
+    const mode = triggerModeText(s);
+    const trigColor = t.type === "decode" ? p.textDim : p.channels[t.source];
+    if ((t.type ?? "edge") === "edge") {
+      rx -= this.chip(rx, y, trigColor, `Trig ${sourceName(t.source)} ${edge}`, formatSI(t.level, "V", { sig: 3 }), [[mode, p.textDim]], "right", false, "level", t.source) + gap;
+    } else {
+      rx -= this.chip(rx, y, trigColor, "Trig", triggerSummary(s), [[mode, p.textDim]], "right", false, triggerUsesLevel(s) ? "level" : "", t.source) + gap;
+    }
     if (s.timebase.delay !== 0) rx -= this.chip(rx, y, null, "Delay", formatSI(s.timebase.delay, "s", { sig: 4 }), [], "right", false, "delay", 0) + gap;
     const roll = o.frame ? (o.frame.flags & FrameFlag.ROLL) !== 0 : false;
-    this.chip(rx, y, null, "Time", `${formatScale(s.timebase.secPerDiv, "s")}/div`, roll ? [["roll", p.info]] : [], "right", false, "tdiv", 0);
+    const timeTags: [string, string][] = [];
+    if (roll) timeTags.push(["roll", p.info]);
+    if (s.acquisition.mode === "ets") timeTags.push([`ETS ×${s.acquisition.etsFactor}`, p.info]);
+    this.chip(rx, y, null, "Time", `${formatScale(s.timebase.secPerDiv, "s")}/div`, timeTags, "right", false, "tdiv", 0);
   }
 
   // ---- XY / FFT ----
@@ -620,13 +673,285 @@ export class Overlay {
     }
   }
 
+  // ---- zoom window ----
+
+  /** Dim the overview outside the zoom region, frame it with grab handles, and title the zoom view. */
+  private drawZoomRegion(o: OverlayInput, zr: Rect): void {
+    const s = o.settings;
+    const r = o.layout.yt;
+    const ctx = this.ctx;
+    const d = this.dpr;
+    const zw = zoomWindow(s);
+    const mw = mainWindow(s);
+    const x0 = winToX(r, mw, zw.left);
+    const x1 = winToX(r, mw, zw.left + zw.span);
+    const cx0 = Math.max(r.x, Math.min(r.x + r.w, x0));
+    const cx1 = Math.max(r.x, Math.min(r.x + r.w, x1));
+    ctx.fillStyle = rgbCss(this.p.screen, this.p.additive ? 0.62 : 0.55);
+    ctx.fillRect(r.x, r.y, cx0 - r.x, r.h);
+    ctx.fillRect(cx1, r.y, r.x + r.w - cx1, r.h);
+    ctx.strokeStyle = this.p.textDim;
+    ctx.lineWidth = d;
+    if (cx1 - cx0 >= 1) {
+      ctx.strokeRect(Math.round(cx0) + 0.5, r.y + 0.5, Math.max(1, Math.round(cx1 - cx0) - 1), r.h - 1);
+    }
+    if (!o.print) {
+      ctx.fillStyle = this.p.textDim;
+      const gh = Math.min(18 * d, r.h * 0.5);
+      for (const x of [x0, x1]) {
+        if (x < r.x - 1 || x > r.x + r.w + 1) continue;
+        ctx.beginPath();
+        ctx.roundRect(x - 2 * d, r.y + r.h / 2 - gh / 2, 4 * d, gh, 2 * d);
+        ctx.fill();
+      }
+      const minW = 10 * d;
+      const w = Math.max(minW, cx1 - cx0);
+      this.hit("zoom-region", (cx0 + cx1) / 2 - w / 2, r.y, w, r.h, 0, "zoom-center");
+      this.hit("zoom-l", x0 - 5 * d, r.y, 10 * d, r.h, 0, "zoom-factor");
+      this.hit("zoom-r", x1 - 5 * d, r.y, 10 * d, r.h, 0, "zoom-factor");
+    }
+    // Title strip in the gap above the zoom view.
+    const ty = zr.y - 15 * d;
+    let x = zr.x - 6 * d;
+    const f = s.display.zoom.factor;
+    x +=
+      this.chip(x, ty, null, "Zoom", `×${parseFloat(f.toPrecision(f >= 100 ? 4 : 3))}`, [[`${formatScale(zw.span / DIV_X, "s")}/div`, this.p.textFaint]], "left", false, "zoom-factor", 0) +
+      6 * d;
+    this.chip(x, ty, null, "Centre", formatSI(s.display.zoom.center, "s", { sig: 4 }), [], "left", false, "zoom-center", 0);
+  }
+
+  // ---- histogram ----
+
+  /** Voltage histogram along the right edge of the detail view, with its mean and σ. */
+  private drawHistogram(o: OverlayInput): void {
+    const ref = o.extras?.histogram;
+    if (!ref) return;
+    const h = histogramView(ref.frame, ref.sec);
+    if (!h) return;
+    const s = o.settings;
+    const src = ref.sec.channel;
+    const r = o.layout.detail;
+    const { vpd, offset } = channelScale(s, src);
+    const dd = ref.frame.data;
+    let max = 0;
+    let sum = 0;
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < h.bins; i++) {
+      const c = dd[h.offset + i] as number;
+      if (c > max) max = c;
+      const v = h.v0 + (i + 0.5) * h.dv;
+      sum += c;
+      s1 += c * v;
+      s2 += c * v * v;
+    }
+    if (!(max > 0)) return;
+    const ctx = this.ctx;
+    const d = this.dpr;
+    const maxW = r.w * 0.16;
+    const right = r.x + r.w;
+    const color = channelColor(this.p, src);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(right, voltsToY(r, vpd, offset, h.v0));
+    for (let i = 0; i < h.bins; i++) {
+      const c = dd[h.offset + i] as number;
+      const x = right - (c / max) * maxW;
+      ctx.lineTo(x, voltsToY(r, vpd, offset, h.v0 + i * h.dv));
+      ctx.lineTo(x, voltsToY(r, vpd, offset, h.v0 + (i + 1) * h.dv));
+    }
+    ctx.lineTo(right, voltsToY(r, vpd, offset, h.v0 + h.bins * h.dv));
+    ctx.closePath();
+    ctx.fillStyle = rgbCss(hexToRgb(color), this.p.additive ? 0.24 : 0.2);
+    ctx.fill();
+    ctx.strokeStyle = rgbCss(hexToRgb(color), 0.75);
+    ctx.lineWidth = d;
+    ctx.stroke();
+    ctx.restore();
+    const mean = s1 / sum;
+    const std = Math.sqrt(Math.max(0, s2 / sum - mean * mean));
+    this.label(right - 8 * d, r.y + r.h - 14 * d, `${sourceName(src)} histogram  μ ${formatSI(mean, "V", { sig: 3 })}  σ ${formatSI(std, "V", { sig: 3 })}`, color, "right");
+  }
+
+  // ---- decoder lanes ----
+
+  private readonly ann: Annotation = { t0: 0, t1: 0, code: 0, value: 0 };
+
+  /** Annotation lanes: one box per item, text in the lane's format when it fits. */
+  private drawLanes(o: OverlayInput): void {
+    const { settings: s, layout: l } = o;
+    const ctx = this.ctx;
+    const d = this.dpr;
+    const p = this.p;
+    const win = detailWindow(s);
+    const a = this.ann;
+    for (const lane of [0, 1] as const) {
+      const r = l.lanes[lane];
+      const dec = s.decoders?.[lane];
+      if (!r || !dec) continue;
+      const color = channelColor(p, decoderColorChannel(dec));
+      const rgb = hexToRgb(color);
+      const err = hexToRgb(p.error);
+      ctx.fillStyle = rgbCss(p.grid, p.additive ? 0.035 : 0.05);
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(r.x, r.y, r.w, r.h);
+      ctx.clip();
+      ctx.font = this.font(10.5, true, 500);
+      ctx.textAlign = "center";
+      const cw = ctx.measureText("0").width;
+      const ref = o.extras?.lanes[lane];
+      const n = ref ? annotationCount(ref.sec) : 0;
+      const bits = decoderBits(dec);
+      const y0 = r.y + 3 * d;
+      const hh = r.h - 6 * d;
+      const ym = y0 + hh / 2;
+      ctx.lineWidth = d;
+      for (let i = 0; i < n && ref; i++) {
+        annotationAt(ref.frame, ref.sec, i, a);
+        const x0 = winToX(r, win, a.t0);
+        const x1 = winToX(r, win, a.t1);
+        if (x1 < r.x || x0 > r.x + r.w) continue;
+        const style = annotationStyle(a.code);
+        const bw = x1 - x0;
+        if (bw < 3 * d) {
+          ctx.fillStyle = style === "error" ? p.error : rgbCss(rgb, 0.7);
+          ctx.fillRect(x0, y0, Math.max(d, bw), hh);
+          continue;
+        }
+        const inset = Math.min(4 * d, bw / 4);
+        ctx.beginPath();
+        ctx.moveTo(x0, ym);
+        ctx.lineTo(x0 + inset, y0 + 0.5);
+        ctx.lineTo(x1 - inset, y0 + 0.5);
+        ctx.lineTo(x1, ym);
+        ctx.lineTo(x1 - inset, y0 + hh - 0.5);
+        ctx.lineTo(x0 + inset, y0 + hh - 0.5);
+        ctx.closePath();
+        let text = p.text;
+        if (style === "error") {
+          ctx.fillStyle = rgbCss(err, p.additive ? 0.24 : 0.16);
+          ctx.strokeStyle = p.error;
+          text = p.error;
+        } else if (style === "addr") {
+          ctx.fillStyle = rgbCss(rgb, p.additive ? 0.32 : 0.26);
+          ctx.strokeStyle = color;
+        } else if (style === "data") {
+          ctx.fillStyle = rgbCss(rgb, p.additive ? 0.13 : 0.12);
+          ctx.strokeStyle = rgbCss(rgb, 0.6);
+        } else {
+          ctx.fillStyle = rgbCss(p.grid, p.additive ? 0.08 : 0.1);
+          ctx.strokeStyle = p.textFaint;
+          text = p.textDim;
+        }
+        ctx.fill();
+        ctx.stroke();
+        // Centre the text on the visible part of the box.
+        const vx0 = Math.max(x0, r.x);
+        const vx1 = Math.min(x1, r.x + r.w);
+        const room = vx1 - vx0 - 2 * inset - 2 * d;
+        if (room < cw) continue;
+        for (const t of annotationTexts(a.code, a.value, dec.format, bits)) {
+          if (t.length * cw <= room) {
+            ctx.fillStyle = text;
+            ctx.fillText(t, (vx0 + vx1) / 2, ym + 0.5 * d);
+            break;
+          }
+        }
+      }
+      ctx.restore();
+      // Lane name on a plate at the left.
+      const name = `${lane + 1} ${decoderName(dec)}`;
+      ctx.font = this.font(10.5, false, 700);
+      const tw = ctx.measureText(name).width;
+      ctx.fillStyle = rgbCss(p.screen, 0.92);
+      ctx.fillRect(r.x, r.y + 2 * d, tw + 14 * d, r.h - 4 * d);
+      ctx.fillStyle = color;
+      ctx.fillRect(r.x, r.y + 4 * d, 3 * d, r.h - 8 * d);
+      ctx.textAlign = "left";
+      ctx.fillText(name, r.x + 8 * d, ym + 0.5 * d);
+      if (!ref) {
+        ctx.fillStyle = p.textFaint;
+        ctx.font = this.font(11, false, 500);
+        ctx.fillText("No traffic decoded yet", r.x + tw + 24 * d, ym + 0.5 * d);
+      }
+    }
+  }
+
+  // ---- mask ----
+
+  private drawMaskReadout(o: OverlayInput): void {
+    const s = o.settings;
+    const mk = s.analysis?.mask;
+    if (!mk?.enabled) return;
+    const r = o.layout.yt;
+    const d = this.dpr;
+    const m = o.mask;
+    const y = r.y + (o.status.history.index !== null && !o.print ? 36 : 14) * d;
+    if (!m) {
+      this.label(r.x + 8 * d, y, `Mask ${sourceName(mk.source)}: copy a trace into R${mk.reference + 1} to test against it`, this.p.textDim);
+      return;
+    }
+    const rate = m.tested ? (m.failed / m.tested) * 100 : 0;
+    const text = `Mask ${sourceName(mk.source)} vs R${mk.reference + 1}   ${m.tested} tested   ${m.failed} failed   ${rate.toFixed(rate >= 10 ? 1 : 2)} %`;
+    this.label(r.x + 8 * d, y, text, m.failed ? this.p.error : this.p.run);
+  }
+
+  // ---- eye ----
+
+  private plate(text: string, x: number, y: number, align: "left" | "center"): void {
+    const ctx = this.ctx;
+    const d = this.dpr;
+    ctx.font = this.font(10, true, 400);
+    const w = ctx.measureText(text).width + 6 * d;
+    const bx = align === "center" ? x - w / 2 : x;
+    ctx.fillStyle = rgbCss(this.p.screen, 0.8);
+    ctx.fillRect(bx, y - 6.5 * d, w, 13 * d);
+    ctx.fillStyle = this.p.textDim;
+    ctx.textAlign = "left";
+    ctx.fillText(text, bx + 3 * d, y + 0.5 * d);
+  }
+
+  private drawEyeAxes(o: OverlayInput, r: Rect): void {
+    const s = o.settings;
+    const d = this.dpr;
+    const ctx = this.ctx;
+    const src = s.analysis.eye.source;
+    const color = channelColor(this.p, src);
+    const eye = o.status.eye;
+    const tags: [string, string][] = [];
+    if (eye) {
+      tags.push([`UI ${formatSI(eye.ui, "s", { sig: 3 })}`, this.p.textFaint]);
+      tags.push([s.analysis.eye.bitRate === null ? "recovered" : "set", this.p.textFaint]);
+    }
+    this.chip(r.x - 6 * d, r.y - 15 * d, color, `Eye ${sourceName(src)}`, eye ? formatSI(eye.bitRate, "b/s", { sig: 4 }) : "—", tags, "left", false, "eyerate", src);
+    const labels = ["−1 UI", "−0.5", "0", "+0.5", "+1 UI"];
+    labels.forEach((t, i) => {
+      const x = r.x + (r.w * i) / 4;
+      this.plate(t, i === 0 ? x + 3 * d : i === 4 ? x - ctx.measureText(t).width - 12 * d : x, r.y + r.h - 9 * d, i === 0 || i === 4 ? "left" : "center");
+    });
+    const { vpd } = channelScale(s, src);
+    this.plate(`${formatScale(vpd, "V")}/div`, r.x + 3 * d, r.y + 9 * d, "left");
+    if (!o.extras?.density) {
+      ctx.font = this.font(12, false, 500);
+      ctx.fillStyle = this.p.textFaint;
+      ctx.textAlign = "center";
+      ctx.fillText("Collecting the eye…", r.x + r.w / 2, r.y + r.h / 2);
+    }
+  }
+
+
   // ---- notices ----
 
   private drawNotices(o: OverlayInput): void {
     const { status: st, layout: l, frame } = o;
     const ctx = this.ctx;
     const d = this.dpr;
-    const r = o.settings.display.xy && l.xy ? l.xy : l.yt;
+    const r = o.settings.display.xy && l.xy ? l.xy : l.detail;
     if (st.history.index !== null && !o.print) {
       this.label(r.x + 8 * d, r.y + 14 * d, `History ${st.history.index + 1} / ${st.history.count}`, this.p.text);
     }
