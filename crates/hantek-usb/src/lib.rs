@@ -1,3 +1,12 @@
-//! Hantek 6022BE discovery, firmware upload, control requests and bulk streaming.
+//! Hantek 6022BE driver: discovery, firmware upload, control requests and
+//! bulk streaming.
 //!
-//! Placeholder (M0). See `docs/ARCHITECTURE.md`.
+//! The protocol is documented in `docs/PROTOCOL.md`; design choices in
+//! `docs/decisions/usb.md`.
+
+pub mod firmware;
+pub mod protocol;
+pub mod transport;
+
+pub use protocol::UsbId;
+pub use transport::{BulkEvent, Connector, DescriptorInfo, Transport, UsbError};
