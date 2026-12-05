@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import type { Backend } from "../ipc/backend";
+import { cloneSettings } from "../ipc/defaults";
+import type { Settings } from "../ipc/types";
+import { App } from "./app";
+import { field } from "./fields";
+
+/** A backend whose apply_settings calls resolve only when the test says so. */
+function fakeBackend() {
+  const calls: { settings: Settings; resolve: (s: Settings) => void }[] = [];
+  const b = {
+    kind: "mock",
+    applySettings: (settings: Settings) => new Promise<Settings>((resolve) => calls.push({ settings, resolve })),
+  } as unknown as Backend;
+  return { b, calls };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe("App settings round-trip", () => {
+  it("applies optimistically and adopts the normalised result", async () => {
+    const { b, calls } = fakeBackend();
+    const app = new App(b);
+    app.update((s) => (s.channels[0].voltsPerDiv = 0.3));
+    expect(app.settings.channels[0].voltsPerDiv).toBe(0.3); // visible at once
+    await tick();
+    expect(calls).toHaveLength(1);
+    const norm = cloneSettings(calls[0]!.settings);
+    norm.channels[0].voltsPerDiv = 0.2; // backend snaps
+    calls[0]!.resolve(norm);
+    await tick();
+    expect(app.settings.channels[0].voltsPerDiv).toBe(0.2);
+  });
+
+  it("coalesces changes while a request is in flight and ignores stale results", async () => {
+    const { b, calls } = fakeBackend();
+    const app = new App(b);
+    app.update((s) => (s.timebase.secPerDiv = 1e-3));
+    await tick();
+    app.update((s) => (s.timebase.secPerDiv = 2e-3));
+    app.update((s) => (s.timebase.secPerDiv = 5e-3));
+    await tick();
+    expect(calls).toHaveLength(1); // one in flight
+    calls[0]!.resolve(cloneSettings(calls[0]!.settings)); // stale (1 ms)
+    await tick();
+    expect(app.settings.timebase.secPerDiv).toBe(5e-3); // local edit wins
+    expect(calls).toHaveLength(2); // the latest state is sent next
+    expect(calls[1]!.settings.timebase.secPerDiv).toBe(5e-3);
+    calls[1]!.resolve(cloneSettings(calls[1]!.settings));
+    await tick();
+    expect(app.settings.timebase.secPerDiv).toBe(5e-3);
+  });
+
+  it("steps fields along 1-2-5 and clamps by probe", () => {
+    const { b } = fakeBackend();
+    const app = new App(b);
+    const vpd = field("vpd:0")!;
+    app.settings.channels[0].voltsPerDiv = 10;
+    vpd.step(app.settings, 1);
+    expect(app.settings.channels[0].voltsPerDiv).toBe(10);
+    app.settings.channels[0].probe = 10;
+    vpd.step(app.settings, 1);
+    expect(app.settings.channels[0].voltsPerDiv).toBe(20);
+    const pers = field("persistence")!;
+    app.settings.display.persistence = 10;
+    pers.step(app.settings, 1);
+    expect(app.settings.display.persistence).toBe(-1);
+    pers.step(app.settings, -1);
+    expect(app.settings.display.persistence).toBe(10);
+  });
+});

@@ -291,7 +291,7 @@ export class Renderer {
     this.colCore = mk(1);
     this.colEnv = mk(p.additive ? 0.42 : 0.35);
     this.colGlow = mk(p.glow);
-    this.colFill = mk(p.additive ? 0.09 : 0.12);
+    this.colFill = mk(p.additive ? 0.06 : 0.1);
     this.colDots = mk(1);
     const g = p.grid;
     const set = (out: Float32Array, a: number) => {
@@ -541,7 +541,7 @@ export class Renderer {
       gl.uniform4fv(u.uColor, this.colFill[colorIdx] as Float32Array);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
     }
-    if (p.glow > 0) {
+    if (p.glow > 0 && Number.isNaN(floor)) {
       gl.blendFunc(gl.ONE, gl.ONE);
       gl.uniform1i(u.uMode, 1);
       gl.uniform1f(u.uThick, thick * 3.2);
@@ -609,7 +609,7 @@ export class Renderer {
         // Real sample points: x_ndc = (t - left)/span*2 - 1.
         const left = f.flags & FrameFlag.ROLL ? f.tStart - f.tStep / 2 : screenLeft(s);
         const span = f.flags & FrameFlag.ROLL ? f.tStep * f.columns : screenSpan(s);
-        const size = (dots ? 3.6 : 2.6) * dpr;
+        const size = (dots ? 4 : 3.4) * dpr;
         this.drawPoints(this.samplesBufs[ch] as FloatBuffer, this.samplesCount[ch] as number, 2 / span, ys, -2 * (left / span) - 1, off * ys, size, this.colDots[ch] as Float32Array, this.gl.POINTS);
       }
     }
