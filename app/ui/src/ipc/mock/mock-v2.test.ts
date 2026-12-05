@@ -132,12 +132,12 @@ describe("mock v2 frames", () => {
   it("tests records against a mask built from a reference", async () => {
     const { b, status, last } = await run(
       (s) => {
-        s.analysis.mask = { enabled: true, source: 0, reference: 2, toleranceX: 0.2, toleranceY: 0.5, stopOnFail: false };
+        s.analysis.mask = { enabled: true, source: 0, reference: 1, toleranceX: 0.2, toleranceY: 0.5, stopOnFail: false };
       },
       300,
       async (bk) => {
         await wait(40);
-        await bk.setReference(2, 0);
+        await bk.setReference(1, 0);
       },
     );
     expect(findSection(last, SectionKind.Trace, Chan.MASK)?.count).toBe(800);
@@ -146,14 +146,15 @@ describe("mock v2 frames", () => {
     void b;
   });
 
-  it("raises the effective rate in ETS mode and says so", async () => {
+  it("sends plain records until the ETS bins are half full, then the effective rate", async () => {
     const plain = await run(() => {});
     const ets = await run((s) => {
       s.acquisition.mode = "ets";
-      s.acquisition.etsFactor = 8;
-    });
-    expect(ets.last.sampleRate).toBeCloseTo(plain.last.sampleRate * 8, 0);
-    expect(ets.status.messages.some((m) => m.code === "ets")).toBe(true);
+      s.acquisition.etsFactor = 2;
+    }, 400);
+    expect(ets.frames[0]!.sampleRate).toBeCloseTo(plain.last.sampleRate, 0);
+    expect(ets.last.sampleRate).toBeCloseTo(plain.last.sampleRate * 2, 0);
+    expect(ets.status.messages.find((m) => m.code === "ets")?.text).toMatch(/^ETS ×2/);
   });
 });
 

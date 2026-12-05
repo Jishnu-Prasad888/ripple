@@ -142,6 +142,8 @@ export function normaliseSettings(input: Settings): Settings {
   an.histogram.bins = Math.round(Math.min(1024, Math.max(16, an.histogram.bins)));
   an.mask.toleranceX = Math.min(4, Math.max(0, an.mask.toleranceX));
   an.mask.toleranceY = Math.min(4, Math.max(0, an.mask.toleranceY));
+  // The engine keeps two reference slots for masks.
+  an.mask.reference = an.mask.reference === 1 ? 1 : 0;
   if (an.eye.bitRate !== null) an.eye.bitRate = Math.max(1, an.eye.bitRate);
   return s;
 }
@@ -265,12 +267,27 @@ export class MockBackend implements Backend {
     if (this.statusDirty || now - this.lastStatusAt > 0.1) this.emitStatus(now);
   }
 
+  private etsKey = "";
+  private etsRecords = 0;
+
+  /** Fraction of ETS phase bins filled: about three records per bin. */
+  private etsFill(): number {
+    return Math.min(1, this.etsRecords / (3 * this.settings.acquisition.etsFactor));
+  }
+
   private acquire(now: number): void {
     const s = this.settings;
     const t0 = performance.now();
     const spd = s.timebase.secPerDiv;
     // ETS interleaves repetitive records to an effective rate of rate × factor.
-    const rate = this.sampleRate() * (s.acquisition.mode === "ets" && spd < 0.1 ? s.acquisition.etsFactor : 1);
+    // Like the engine, it sends plain records until half the phase bins are filled.
+    const etsKey = s.acquisition.mode === "ets" && spd < 0.1 ? JSON.stringify([s.acquisition.etsFactor, s.timebase, s.trigger]) : "";
+    if (etsKey !== this.etsKey) {
+      this.etsKey = etsKey;
+      this.etsRecords = 0;
+    }
+    if (etsKey) this.etsRecords++;
+    const rate = this.sampleRate() * (etsKey && this.etsFill() >= 0.5 ? s.acquisition.etsFactor : 1);
     const span = 10 * spd;
     const depth = s.acquisition.memoryDepth;
     const dur = Math.max(span, depth ? depth / rate : 0);
@@ -512,7 +529,8 @@ export class MockBackend implements Backend {
       const vpd = s.channels[src].voltsPerDiv;
       const v0 = -4 * vpd - s.channels[src].offset;
       const dv = (8 * vpd) / this.eye.h;
-      this.eye.reset(cols, JSON.stringify([a.eye, s.channels[src], s.timebase]));
+      // Contract: w = min(columns, 512), h = 256.
+      this.eye.reset(Math.min(cols, 512), JSON.stringify([a.eye, s.channels[src], s.timebase]));
       if (fresh || !this.eyeFilled) {
         this.eyeFilled = true;
         const n = Math.min(Math.round((rec.tEnd - rec.tBegin) * rec.rate), 40000);
@@ -766,7 +784,12 @@ export class MockBackend implements Backend {
     const s = this.settings;
     if (s.acquisition.mode === "ets") {
       const f = s.acquisition.etsFactor;
-      messages.push({ level: "info", code: "ets", text: `ETS ×${f}: repetitive signals only, ${formatRate(this.sampleRate() * f)} effective` });
+      const fill = Math.round(this.etsFill() * 100);
+      messages.push({
+        level: "info",
+        code: "ets",
+        text: fill < 100 ? `ETS ×${f}: filling phase bins, ${fill} %` : `ETS ×${f}: repetitive signals only, ${formatRate(this.sampleRate() * f)} effective`,
+      });
     }
     if (this.maskActive && this.maskCount.failed > 0) {
       const recent = performance.now() - this.maskFailAt < 2000;

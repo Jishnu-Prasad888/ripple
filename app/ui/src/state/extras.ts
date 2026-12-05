@@ -1,7 +1,9 @@
 // The latest analysis sections (decoder annotations, histogram, eye density).
-// The engine sends some of them at the measure rate (10 Hz), not with every
-// frame, so the views keep the last one they saw for a short while instead
-// of flickering. References hold the frame they came from; no copies.
+// The engine sends the histogram and the eye density at the measure rate
+// (about 10 Hz), not with every frame: they stay on screen until a newer one
+// arrives or the feature is turned off. Decoder lanes come with each frame
+// and are kept briefly so a frame without them does not flicker.
+// References hold the frame they came from; no copies.
 
 import { findSection, type Frame, type FrameSection } from "../ipc/frame";
 import { SectionKind, type Settings } from "../ipc/types";
@@ -13,7 +15,7 @@ export interface SectionRef {
   at: number;
 }
 
-/** How long a section stays on screen without a newer one (ms). */
+/** How long decoder annotations stay on screen without newer ones (ms). */
 export const KEEP_MS = 1500;
 
 export class Extras {
@@ -26,10 +28,10 @@ export class Extras {
   update(f: Frame, s: Settings, now: number): void {
     for (const lane of [0, 1] as const) {
       const sec = findSection(f, SectionKind.Annotations, lane);
-      this.lanes[lane] = this.pick(this.lanes[lane], f, sec, !!s.decoders?.[lane]?.enabled, now);
+      this.lanes[lane] = this.pick(this.lanes[lane], f, sec, !!s.decoders?.[lane]?.enabled, now, KEEP_MS);
     }
-    this.histogram = this.pick(this.histogram, f, this.find(f, SectionKind.Histogram), !!s.analysis?.histogram.enabled, now);
-    this.density = this.pick(this.density, f, this.find(f, SectionKind.Density), !!s.analysis?.eye.enabled, now);
+    this.histogram = this.pick(this.histogram, f, this.find(f, SectionKind.Histogram), !!s.analysis?.histogram.enabled, now, Infinity);
+    this.density = this.pick(this.density, f, this.find(f, SectionKind.Density), !!s.analysis?.eye.enabled, now, Infinity);
   }
 
   /** Drop what the settings turned off (call on settings changes). */
@@ -49,7 +51,7 @@ export class Extras {
     return undefined;
   }
 
-  private pick(cur: SectionRef | null, f: Frame, sec: FrameSection | undefined, enabled: boolean, now: number): SectionRef | null {
+  private pick(cur: SectionRef | null, f: Frame, sec: FrameSection | undefined, enabled: boolean, now: number, keepMs: number): SectionRef | null {
     if (!enabled) {
       if (cur) this.rev++;
       return null;
@@ -58,7 +60,7 @@ export class Extras {
       this.rev++;
       return { frame: f, sec, at: now };
     }
-    if (cur && now - cur.at > KEEP_MS) {
+    if (cur && now - cur.at > keepMs) {
       this.rev++;
       return null;
     }
