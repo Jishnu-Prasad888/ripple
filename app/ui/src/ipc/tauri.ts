@@ -1,0 +1,103 @@
+// Real backend: Tauri commands plus two IPC channels (docs/IPC.md).
+
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Backend } from "./backend";
+import type {
+  CalibrationResult,
+  CalibrationStep,
+  CaptureInfo,
+  ChannelIndex,
+  ExportFormat,
+  MeasureChannel,
+  RunAction,
+  Settings,
+  Status,
+} from "./types";
+
+const FILTERS: Record<ExportFormat | "ripple", { name: string; extensions: string[] }> = {
+  ripple: { name: "Ripple capture", extensions: ["ripple"] },
+  csv: { name: "CSV", extensions: ["csv"] },
+  npy: { name: "NumPy array", extensions: ["npy"] },
+  wav: { name: "WAV audio", extensions: ["wav"] },
+};
+
+export class TauriBackend implements Backend {
+  readonly kind = "tauri" as const;
+  // Kept alive for the lifetime of the app: dropping them would unregister the callbacks.
+  private frames: Channel<ArrayBuffer | number[]> | null = null;
+  private status: Channel<Status> | null = null;
+
+  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void): Promise<void> {
+    this.frames = new Channel<ArrayBuffer | number[]>((msg) => {
+      // Raw bodies arrive as ArrayBuffer; tolerate a JSON byte array too.
+      if (msg instanceof ArrayBuffer) onFrame(msg);
+      else if (ArrayBuffer.isView(msg)) onFrame((msg as unknown as Uint8Array).slice().buffer as ArrayBuffer);
+      else if (Array.isArray(msg)) onFrame(new Uint8Array(msg).buffer);
+    });
+    this.status = new Channel<Status>(onStatus);
+    await invoke("subscribe", { frames: this.frames, status: this.status });
+  }
+
+  getSettings(): Promise<Settings> {
+    return invoke<Settings>("get_settings");
+  }
+  applySettings(settings: Settings): Promise<Settings> {
+    return invoke<Settings>("apply_settings", { settings });
+  }
+  runControl(action: RunAction): Promise<void> {
+    return invoke("run_control", { action });
+  }
+  autoset(): Promise<Settings> {
+    return invoke<Settings>("autoset");
+  }
+  historyStep(delta: number): Promise<void> {
+    return invoke("history_step", { delta });
+  }
+  setReference(slot: number, channel: MeasureChannel | null): Promise<void> {
+    return invoke("set_reference", { slot, channel });
+  }
+  saveCapture(path: string | null, note: string, tags: string[]): Promise<string> {
+    return invoke<string>("save_capture", { path, note, tags });
+  }
+  openCapture(path: string): Promise<void> {
+    return invoke("open_capture", { path });
+  }
+  closeCapture(): Promise<void> {
+    return invoke("close_capture");
+  }
+  exportCapture(path: string, format: ExportFormat): Promise<void> {
+    return invoke("export_capture", { path, format });
+  }
+  listCaptures(): Promise<CaptureInfo[]> {
+    return invoke<CaptureInfo[]>("list_captures");
+  }
+  saveScreenshot(pngBase64: string, copy: boolean): Promise<string> {
+    return invoke<string>("save_screenshot", { pngBase64, copy });
+  }
+  calibrationMeasure(step: CalibrationStep, channel: ChannelIndex): Promise<CalibrationResult> {
+    return invoke<CalibrationResult>("calibration_measure", { step, channel });
+  }
+  calibrationCommit(toEeprom: boolean): Promise<void> {
+    return invoke("calibration_commit", { toEeprom });
+  }
+  calibrationReset(): Promise<void> {
+    return invoke("calibration_reset");
+  }
+  connectDemo(): Promise<void> {
+    return invoke("connect_demo");
+  }
+  connectHardware(): Promise<void> {
+    return invoke("connect_hardware");
+  }
+
+  async pickOpenCapture(): Promise<string | null> {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: false, directory: false, filters: [FILTERS.ripple], title: "Open capture" });
+    return typeof r === "string" ? r : null;
+  }
+
+  async pickSavePath(kind: ExportFormat | "ripple", defaultName: string): Promise<string | null> {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    return save({ filters: [FILTERS[kind]], defaultPath: defaultName, title: kind === "ripple" ? "Save capture" : `Export ${kind.toUpperCase()}` });
+  }
+}
