@@ -200,6 +200,7 @@ export class ScopeView {
       spectrum: r.spectrum,
       sampleAt: (ch, t) => r.sampleAt(app.frame, ch, t),
       extras: app.extras,
+      sigrok: app.sigrok,
       mask: app.maskCounts,
       maskFailColumns: r.maskFailColumns,
     });

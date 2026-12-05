@@ -10,6 +10,7 @@ import { Formula, FORMULA_MAX_LEN } from "../state/formula";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
 import { group, segmented, select, stepper, toggle, type Control } from "./controls";
+import { sigrokControls } from "./sigrokpanel";
 import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
 
 /** Panel pages, in rail order; each holds one or more sections. */
@@ -421,7 +422,14 @@ export class ControlPanel {
       t2.el.hidden = !(pc === "within" || pc === "outside");
       decValue.el.hidden = t().decode.match !== "value";
       const lane = app.settings.decoders[t().decode.lane];
-      setText(decNote, lane?.enabled ? `On ${decoderSummary(lane)}` : `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`);
+      setText(
+        decNote,
+        !lane?.enabled
+          ? `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`
+          : lane.kind === "sigrok"
+            ? `Lane ${t().decode.lane + 1} runs a sigrok decoder, which decodes after capture and cannot trigger. Use a built-in protocol for decode triggers.`
+            : `On ${decoderSummary(lane)}`,
+      );
       toggleClass(decNote, "warn", !lane?.enabled);
       (source.el.querySelectorAll(".seg-btn")[2] as HTMLButtonElement).disabled = !app.settings.math.enabled;
     });
@@ -760,6 +768,8 @@ export class ControlPanel {
       ],
       [h("p", { class: "ctl-note" }, "Probe a transceiver's RX pin, or CAN-H with the ground clip on CAN-L. The CRC is checked; at least 10 samples per bit decode reliably.")],
     );
+    const sg = this.add(sigrokControls(app, lane));
+    let fmt: Control | null = null;
     // Logic thresholds per channel the lane reads; Auto = midway between levels.
     const thr = ([0, 1] as const).map((ch) => {
       const st = this.add(stepper(app, `thr:${lane}:${ch}`, `CH${ch + 1} threshold`));
@@ -785,12 +795,13 @@ export class ControlPanel {
               { value: "nec", label: "NEC infrared" },
               { value: "pwm", label: "PWM / servo" },
               { value: "can", label: "CAN" },
+              { value: "sigrok", label: "sigrok decoder…" },
             ],
             () => d().kind,
             (v) => upd((x) => (x.kind = v)),
           ),
         ),
-        this.add(
+        (fmt = this.add(
           segmented(
             "Show as",
             [
@@ -802,9 +813,9 @@ export class ControlPanel {
             () => d().format,
             (v) => upd((x) => (x.format = v)),
           ),
-        ),
+        )),
       ],
-      [uart.el, i2c.el, spi.el, onewire.el, ws.el, nec.el, pwm.el, can.el, ...thr.map((t) => t.row)],
+      [uart.el, i2c.el, spi.el, onewire.el, ws.el, nec.el, pwm.el, can.el, sg.el, ...thr.map((t) => t.row)],
     );
     this.controls.push(uart, i2c, spi, onewire, ws, nec, pwm, can);
     const card = h("div", { class: "ch-card lane-card" }, head, body.el);
@@ -823,6 +834,9 @@ export class ControlPanel {
       nec.el.hidden = x.kind !== "nec";
       pwm.el.hidden = x.kind !== "pwm";
       can.el.hidden = x.kind !== "can";
+      sg.el.hidden = x.kind !== "sigrok";
+      // sigrok decoders format their own text.
+      if (fmt) fmt.el.hidden = x.kind === "sigrok";
       const used: number[] = decoderChannels(x);
       for (const t of thr) {
         t.row.hidden = !used.includes(t.ch);

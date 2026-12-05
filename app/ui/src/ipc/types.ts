@@ -145,6 +145,8 @@ export interface Status {
   source: SourceInfo;
   sampleRate: number;
   recordLength: number;
+  /** v3: changes whenever another record is shown. */
+  recordSeq: number;
   activeChannels: 1 | 2;
   hardwareGain: [number, number];
   digitalZoom: [boolean, boolean];
@@ -284,7 +286,7 @@ export interface ZoomSettings {
 }
 
 /** v3 adds onewire, ws2812, nec, pwm and can. */
-export type DecoderKind = "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can";
+export type DecoderKind = "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can" | "sigrok";
 export type DecoderFormat = "hex" | "dec" | "ascii" | "bin";
 
 export interface UartSettings {
@@ -338,6 +340,61 @@ export interface CanSettings {
   invert: boolean;
 }
 
+/** A sigrok option value; the decoder's default fixes its type. */
+export type SigrokValue = number | string;
+
+/** A lane running a sigrok decoder through libsigrokdecode (v3). */
+export interface SigrokSettings {
+  /** Decoder id, e.g. "uart"; "" = none chosen. */
+  decoder: string;
+  /** Decoder channel id → scope channel; unmapped optional channels are left out. */
+  channels: Record<string, ChannelIndex>;
+  /** Option id → value; missing options keep the decoder's default. */
+  options: Record<string, SigrokValue>;
+  /** Decoder stacked on the first; "" = none. */
+  stack: string;
+  stackOptions: Record<string, SigrokValue>;
+  /** Annotation row shown in the lane (frontend only); "" = the first. */
+  row: string;
+}
+
+export interface SigrokChannelInfo {
+  id: string;
+  name: string;
+  desc: string;
+}
+
+export interface SigrokDecoderInfo {
+  id: string;
+  name: string;
+  longname: string;
+  desc: string;
+  inputs: string[];
+  outputs: string[];
+  channels: SigrokChannelInfo[];
+  optionalChannels: SigrokChannelInfo[];
+  options: { id: string; desc: string; default: SigrokValue; values: SigrokValue[] }[];
+  rows: { id: string; desc: string }[];
+}
+
+export interface SigrokStatus {
+  available: boolean;
+  version: string | null;
+  /** Why the library could not be used, with how to install it. */
+  error: string | null;
+  decoders: SigrokDecoderInfo[];
+}
+
+/** `sigrok_decode` result: one lane of the record on screen. */
+export interface SigrokDecoded {
+  /** Status.recordSeq of the decoded record. */
+  seq: number;
+  rows: { decoder: 0 | 1; id: string; desc: string }[];
+  /** Seconds from the trigger; `texts` longest first. */
+  items: { t0: number; t1: number; row: number; texts: string[]; error: boolean }[];
+  truncated: boolean;
+}
+
 export interface DecoderSettings {
   enabled: boolean;
   kind: DecoderKind;
@@ -353,6 +410,7 @@ export interface DecoderSettings {
   nec: NecSettings;
   pwm: PwmSettings;
   can: CanSettings;
+  sigrok: SigrokSettings;
 }
 
 export interface AnalysisSettings {

@@ -47,6 +47,7 @@ export function renderScreenshot(app: App, cssW: number, cssH: number, opts: Scr
     sampleAt: (ch, t) => r.sampleAt(app.frame, ch, t),
     print: true,
     extras: app.extras,
+    sigrok: app.sigrok,
     mask: app.maskCounts,
     maskFailColumns: r.maskFailColumns,
   });

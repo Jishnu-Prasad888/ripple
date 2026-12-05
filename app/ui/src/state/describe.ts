@@ -97,9 +97,11 @@ const DECODER_NAMES: Record<DecoderKind, string> = {
   nec: "NEC IR",
   pwm: "PWM",
   can: "CAN",
+  sigrok: "sigrok",
 };
 
 export function decoderName(d: DecoderSettings): string {
+  if (d.kind === "sigrok") return d.sigrok.decoder ? `sigrok ${d.sigrok.decoder}${d.sigrok.stack ? `→${d.sigrok.stack}` : ""}` : "sigrok";
   return DECODER_NAMES[d.kind] ?? d.kind;
 }
 
@@ -129,6 +131,12 @@ export function decoderSummary(d: DecoderSettings): string {
     return `UART CH${u.channel + 1} ${formatSI(u.baud, "Bd", { sig: 4, trim: true })} ${u.dataBits}${par}${u.stopBits}${u.idleLow ? " inv" : ""}`;
   }
   if (d.kind === "i2c") return `I²C SCL CH${d.i2c.scl + 1} SDA CH${d.i2c.sda + 1}`;
+  if (d.kind === "sigrok") {
+    const map = Object.entries(d.sigrok.channels)
+      .map(([id, c]) => `${id} CH${c + 1}`)
+      .join(" ");
+    return `${decoderName(d)}${map ? ` ${map}` : ""}`;
+  }
   const one = singleLine(d);
   if (one !== null) {
     const base = `${decoderName(d)} CH${one + 1}`;
@@ -147,6 +155,7 @@ export function decoderChannels(d: DecoderSettings): (0 | 1)[] {
   if (d.kind === "i2c") return [d.i2c.scl, d.i2c.sda];
   const one = singleLine(d);
   if (one !== null) return [one];
+  if (d.kind === "sigrok") return [...new Set(Object.values(d.sigrok.channels))].sort();
   return [d.spi.clk, d.spi.data];
 }
 
@@ -154,6 +163,7 @@ export function decoderChannels(d: DecoderSettings): (0 | 1)[] {
 export function decoderColorChannel(d: DecoderSettings): 0 | 1 {
   if (d.kind === "uart") return d.uart.channel;
   if (d.kind === "i2c") return d.i2c.sda;
+  if (d.kind === "sigrok") return Object.values(d.sigrok.channels)[0] ?? 0;
   return singleLine(d) ?? d.spi.data;
 }
 

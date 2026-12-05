@@ -254,5 +254,7 @@ function traffic(d: DecoderSettings): Traffic | null {
       return pwmTraffic(d.pwm);
     case "can":
       return canTraffic(d.can);
+    case "sigrok":
+      return null;
   }
 }

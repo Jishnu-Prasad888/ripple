@@ -10,6 +10,8 @@ import type {
   ExportFormat,
   MeasureChannel,
   RunAction,
+  SigrokDecoded,
+  SigrokStatus,
   Settings,
   SetupInfo,
   Status,
@@ -50,6 +52,10 @@ export interface Backend {
   listAudioOutputs(): Promise<string[]>;
   bodeStart(req: BodeRequest): Promise<void>;
   bodeStop(): Promise<void>;
+  /** libsigrokdecode state and decoder list (v3). */
+  sigrokStatus(): Promise<SigrokStatus>;
+  /** Decode lane `lane` (a sigrok lane) over the record on screen. */
+  sigrokDecode(lane: 0 | 1): Promise<SigrokDecoded>;
   /** File pickers (dialog plugin in Tauri, file input / fake paths in the mock). */
   pickOpenCapture(): Promise<string | null>;
   pickSavePath(kind: SaveKind, defaultName: string): Promise<string | null>;
