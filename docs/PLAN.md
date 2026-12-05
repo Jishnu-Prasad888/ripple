@@ -269,8 +269,8 @@ Build in this order. **Do not start a milestone until the previous one meets its
 
 ### M17 — Remote control and automation
 
-- [ ] SCPI-style commands over a local TCP socket, with a small Python module
-- [ ] Actions on events: save, beep or run a command on trigger or mask failure
+- [x] SCPI-style commands over a local TCP socket, with a small Python module
+- [x] Actions on events: save, beep or run a command on trigger or mask failure
 
 ### M18 — Component tester
 
