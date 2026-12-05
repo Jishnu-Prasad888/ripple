@@ -83,7 +83,7 @@ export class MeasureStrip {
   private openMeasure(): void {
     this.app.updateView((v) => {
       v.panelOpen = true;
-      v.collapsed.measure = false;
+      v.panelTab = "measure";
     });
   }
 

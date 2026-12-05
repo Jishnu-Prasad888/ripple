@@ -30,6 +30,8 @@ export interface ViewState {
   overlay: boolean;
   panelOpen: boolean;
   collapsed: Record<string, boolean>;
+  /** Page shown in the control panel (see ui/panel.ts PANEL_TABS). */
+  panelTab: string;
   refs: (RefInfo | null)[];
   /** Live drag feedback (draw a level line while dragging the trigger marker). */
   dragging: null | "trigger-level" | "trigger-pos" | "offset" | "delay" | "cursor" | "zoom-move" | "zoom-edge";

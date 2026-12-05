@@ -9,64 +9,143 @@ import { decoderSummary, sourceName, triggerTypeName } from "../state/describe";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
 import { group, segmented, select, stepper, toggle, type Control } from "./controls";
-import { h, icon, ICONS, setText, toggleClass } from "./dom";
+import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
+
+/** Panel pages, in rail order; each holds one or more sections. */
+export const PANEL_TABS = [
+  { id: "vertical", title: "Vertical", icon: ICONS.vertical, sections: ["channels", "math", "refs"] },
+  { id: "horizontal", title: "Horizontal", icon: ICONS.horizontal, sections: ["timebase"] },
+  { id: "trigger", title: "Trigger", icon: ICONS.trigger, sections: ["trigger"] },
+  { id: "measure", title: "Measure", icon: ICONS.measure, sections: ["measure"] },
+  { id: "display", title: "Display", icon: ICONS.display, sections: ["display"] },
+  { id: "analysis", title: "Analysis", icon: ICONS.analysis, sections: ["analysis"] },
+  { id: "decode", title: "Decode", icon: ICONS.decode, sections: ["decoders"] },
+  { id: "tools", title: "Tools", icon: ICONS.tools, sections: ["calout"] },
+] as const;
+
+const SECTION_TITLES: Record<string, string> = {
+  channels: "Channels",
+  math: "Math",
+  refs: "References",
+  timebase: "Timebase and acquisition",
+  trigger: "Trigger",
+  measure: "Measurements",
+  display: "Display",
+  analysis: "Analysis",
+  decoders: "Protocol decoders",
+  calout: "Calibration output",
+};
 
 export class ControlPanel {
   readonly el: HTMLElement;
   private controls: Control[] = [];
   private dynamic: (() => void)[] = [];
+  private pages = new Map<string, HTMLElement>();
+  private tabs = new Map<string, HTMLButtonElement>();
+  private title: HTMLElement;
+  private body: HTMLElement;
 
   constructor(
     private app: App,
     private act: (id: string) => Action | undefined,
   ) {
-    const body = h("div", { class: "panel-scroll" });
-    this.el = h("aside", { class: "panel", "aria-label": "Controls" }, body);
-    body.append(
-      this.section("channels", "Channels", this.channels()),
-      this.section("timebase", "Timebase", this.timebase()),
-      this.section("trigger", "Trigger", this.trigger()),
-      this.section("measure", "Measure", this.measure()),
-      this.section("display", "Display", this.display()),
-      this.section("math", "Math", this.math(), "var(--math)"),
-      this.section("refs", "References", this.refs(), "var(--ref)"),
-      this.section("decoders", "Decoders", this.decoders(), undefined, true),
-      this.section("analysis", "Analysis", this.analysis(), undefined, true),
-      this.section("calout", "Calibration output", this.calOutput(), undefined, true),
-      h(
-        "div",
-        { class: "panel-footer" },
-        h("button", { class: "btn-ghost", type: "button", onclick: () => act("calibration")?.run() }, icon(ICONS.wand, 14), "Calibrate…"),
-        h("button", { class: "btn-ghost", type: "button", onclick: () => act("captures")?.run() }, icon(ICONS.folder, 14), "Captures…"),
-        h("button", { class: "btn-ghost", type: "button", onclick: () => act("setups")?.run() }, icon(ICONS.layers, 14), "Setups…"),
-        h("button", { class: "btn-ghost", type: "button", onclick: () => act("logger")?.run() }, icon(ICONS.rec, 14), "Logger…"),
-        h("button", { class: "btn-ghost", type: "button", onclick: () => act("bode")?.run() }, icon(ICONS.bode, 14), "Bode plot…"),
-        h("button", { class: "btn-ghost", type: "button", onclick: () => act("help")?.run() }, icon(ICONS.keyboard, 14), "Shortcuts"),
-      ),
-    );
+    const content: Record<string, () => HTMLElement> = {
+      channels: () => this.channels(),
+      math: () => this.math(),
+      refs: () => this.refs(),
+      timebase: () => this.timebase(),
+      trigger: () => this.trigger(),
+      measure: () => this.measure(),
+      display: () => this.display(),
+      analysis: () => this.analysis(),
+      decoders: () => this.decoders(),
+      calout: () => this.calOutput(),
+    };
+    const accents: Record<string, string> = { math: "var(--math)", refs: "var(--ref)" };
+
+    const rail = h("nav", { class: "panel-rail", role: "tablist", "aria-label": "Control pages", "aria-orientation": "vertical" });
+    this.title = h("h2", { class: "panel-title" });
+    this.body = h("div", { class: "panel-scroll" });
+    for (const tab of PANEL_TABS) {
+      const page = h("div", { class: "panel-page", role: "tabpanel", id: `page-${tab.id}`, "aria-label": tab.title });
+      // The Tools page leads with its tool list; sections are titled when a page holds several blocks.
+      if (tab.id === "tools") page.append(this.tools());
+      const titled = tab.sections.length > 1 || tab.id === "tools";
+      for (const id of tab.sections) page.append(this.section(id, titled ? SECTION_TITLES[id] ?? id : null, (content[id] as () => HTMLElement)(), accents[id]));
+      this.pages.set(tab.id, page);
+      this.body.append(page);
+      const b = h(
+        "button",
+        { class: "rail-tab", type: "button", role: "tab", "aria-controls": `page-${tab.id}`, "aria-label": tab.title, title: tab.title, onclick: () => this.select(tab.id, true) },
+        icon(tab.icon, 18),
+        h("span", { class: "rail-label" }, tab.title),
+      );
+      this.tabs.set(tab.id, b);
+      rail.append(b);
+    }
+    rail.addEventListener("keydown", (e) => this.railKey(e));
+    const sheet = h("div", { class: "panel-sheet" }, h("header", { class: "panel-head" }, this.title), this.body);
+    this.el = h("aside", { class: "panel", "aria-label": "Controls" }, sheet, rail);
     app.on((c) => {
       if (c === "settings" || c === "status" || c === "view" || c === "theme") this.update();
     });
     this.update();
   }
 
+  private tab(): (typeof PANEL_TABS)[number] {
+    return PANEL_TABS.find((t) => t.id === this.app.view.panelTab) ?? PANEL_TABS[0];
+  }
+
+  /** Show page `id`; clicking the open page's tab again folds the panel down to its rail. */
+  private select(id: string, fromRail = false): void {
+    this.app.updateView((v) => {
+      if (fromRail && v.panelOpen && v.panelTab === id) v.panelOpen = false;
+      else {
+        v.panelOpen = true;
+        v.panelTab = id;
+      }
+    });
+  }
+
+  private railKey(e: KeyboardEvent): void {
+    const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ids = PANEL_TABS.map((t) => t.id as string);
+    const cur = Math.max(0, ids.indexOf((document.activeElement as HTMLElement | null)?.getAttribute("aria-controls")?.slice(5) ?? this.tab().id));
+    const next = e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : (cur + (e.key === "ArrowDown" ? 1 : -1) + ids.length) % ids.length;
+    const id = ids[next] as string;
+    this.select(id);
+    this.tabs.get(id)?.focus();
+  }
+
   private update(): void {
-    toggleClass(this.el, "closed", !this.app.view.panelOpen);
-    this.el.toggleAttribute("inert", !this.app.view.panelOpen);
+    const open = this.app.view.panelOpen;
+    const tab = this.tab();
+    toggleClass(this.el, "closed", !open);
+    for (const [id, page] of this.pages) page.hidden = id !== tab.id;
+    for (const [id, b] of this.tabs) {
+      const on = open && id === tab.id;
+      toggleClass(b, "on", on);
+      setAttr(b, "aria-selected", on ? "true" : "false");
+      setAttr(b, "tabindex", id === tab.id ? "0" : "-1");
+    }
+    setText(this.title, tab.title);
+    this.body.parentElement?.toggleAttribute("inert", !open);
     for (const c of this.controls) c.update();
     for (const d of this.dynamic) d();
   }
 
-  /** Open the panel and a section in it, scroll it into view and focus its first control. */
+  /** Open the page holding section `id`, scroll the section into view and focus its first control. */
   reveal(id: string): void {
-    this.app.updateView((v) => {
-      v.panelOpen = true;
-      v.collapsed[id] = false;
-    });
+    const tab = PANEL_TABS.find((t) => (t.sections as readonly string[]).includes(id)) ?? PANEL_TABS.find((t) => t.id === id);
+    if (!tab) return;
+    this.select(tab.id);
     const sec = this.el.querySelector<HTMLElement>(`[data-sec="${id}"]`);
     if (!sec) return;
     sec.scrollIntoView({ block: "start", behavior: "smooth" });
-    sec.querySelector<HTMLElement>(".sec-body [tabindex='0'], .sec-body button, .sec-body select")?.focus({ preventScroll: true });
+    sec.querySelector<HTMLElement>("[tabindex='0'], button, select")?.focus({ preventScroll: true });
   }
 
   private add<T extends Control>(c: T): T {
@@ -74,26 +153,40 @@ export class ControlPanel {
     return c;
   }
 
-  /** Sections that start collapsed until the user opens them (the v2 extras). */
-  private section(id: string, title: string, content: HTMLElement, accent?: string, startCollapsed = false): HTMLElement {
-    const bodyId = `sec-${id}`;
-    const head = h(
-      "button",
-      { class: "sec-head", type: "button", "aria-controls": bodyId },
-      h("span", { class: "sec-chev" }, icon(ICONS.chevron, 12)),
-      h("span", { class: "sec-title" }, title),
-    );
-    const inner = h("div", { class: "sec-inner" }, content);
-    const body = h("div", { class: "sec-body", id: bodyId }, inner);
-    const sec = h("section", { class: "sec", "data-sec": id }, head, body);
+  /** A section of a page; titled only when the page holds several. */
+  private section(id: string, title: string | null, content: HTMLElement, accent?: string): HTMLElement {
+    const sec = h("section", { class: "sec", "data-sec": id }, title ? h("h3", { class: "sec-title" }, title) : null, h("div", { class: "sec-body" }, content));
     if (accent) sec.style.setProperty("--sec-accent", accent);
-    head.addEventListener("click", () => this.app.updateView((v) => (v.collapsed[id] = !(v.collapsed[id] ?? startCollapsed))));
-    this.dynamic.push(() => {
-      const closed = this.app.view.collapsed[id] ?? startCollapsed;
-      toggleClass(sec, "collapsed", closed);
-      head.setAttribute("aria-expanded", closed ? "false" : "true");
-    });
     return sec;
+  }
+
+  /** Tools page: the dialogs and sheets that are not settings. */
+  private tools(): HTMLElement {
+    const item = (id: string, label: string, ic: string, note: string) => {
+      const keys = this.act(id)?.keys;
+      return h(
+        "button",
+        { class: "tool-item", type: "button", onclick: () => this.act(id)?.run() },
+        h("span", { class: "tool-icon" }, icon(ic, 16)),
+        h("span", { class: "tool-text" }, h("span", { class: "tool-name" }, label), h("span", { class: "tool-note" }, note)),
+        keys?.length ? h("kbd", {}, keys[0] as string) : null,
+      );
+    };
+    return h(
+      "section",
+      { class: "sec", "data-sec": "tools" },
+      h(
+        "div",
+        { class: "tool-list" },
+        item("calibration", "Calibrate", ICONS.wand, "Measure offsets and gains with the wizard"),
+        item("probe-comp", "Probe compensation", ICONS.single, "Adjust a ×10 probe against the square wave"),
+        item("bode", "Bode plot", ICONS.bode, "Frequency response through the sound card"),
+        item("logger", "Data logger", ICONS.rec, "Record measurements over time"),
+        item("captures", "Captures", ICONS.folder, "Browse saved .ripple captures"),
+        item("setups", "Setups", ICONS.layers, "Save and recall instrument settings"),
+        item("help", "Keyboard shortcuts", ICONS.keyboard, "Every action and its key"),
+      ),
+    );
   }
 
   private channels(): HTMLElement {

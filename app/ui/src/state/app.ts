@@ -70,6 +70,7 @@ export class App {
       overlay: false,
       panelOpen: loadPref("panelOpen", true),
       collapsed: loadPref<Record<string, boolean>>("collapsed", {}),
+      panelTab: loadPref("panelTab", "vertical"),
       refs: new Array(REF_SLOTS).fill(null),
       dragging: null,
     };
@@ -220,6 +221,7 @@ export class App {
     mut(this.view);
     savePref("panelOpen", this.view.panelOpen);
     savePref("collapsed", this.view.collapsed);
+    savePref("panelTab", this.view.panelTab);
     this.emit("view");
   }
 
