@@ -13,6 +13,7 @@ import {
   REF_SLOTS,
   SectionKind,
   SPECTRUM_DB,
+  TABLE_KINDS,
   type ActionsConfig,
   type AppEvent,
   type AutomationState,
@@ -28,6 +29,7 @@ import {
   type DemoPart,
   type ExportFormat,
   type MeasureChannel,
+  type MeasureKind,
   type MeasurementValue,
   type RemoteConfig,
   type RunAction,
@@ -134,6 +136,8 @@ export function normaliseSettings(input: Settings): Settings {
   s.math.cutoffHz = Math.max(1, s.math.cutoffHz);
   s.math.voltsPerDiv = Math.max(1e-3, s.math.voltsPerDiv);
   s.measurements = s.measurements.slice(0, 8);
+  const mt = (s as { measureTable?: boolean[] }).measureTable;
+  s.measureTable = [!!mt?.[0], !!mt?.[1], !!mt?.[2]];
   s.calOutputHz = Math.round(Math.min(100000, Math.max(32, s.calOutputHz)));
   // v2
   a.etsFactor = Math.round(Math.min(64, Math.max(2, a.etsFactor || 10)));
@@ -241,6 +245,7 @@ export class MockBackend implements Backend {
   private toneCache = new Map<number, ToneMetrics | null>();
   private memSetups = new Map<string, { settings: Settings; modified: string }>();
 
+  private tableValues: MeasurementValue[] = [];
   private measValues: MeasurementValue[] = [];
   private stats: { n: number; mean: number; m2: number; min: number; max: number }[] = [];
   private statsKey = "";
@@ -803,9 +808,31 @@ export class MockBackend implements Backend {
     return m;
   }
 
+  /** The measurement table, as the engine fills Status.measureTable. */
+  private computeTable(cols: number, colDt: number): void {
+    const s = this.settings;
+    const on = s.measureTable;
+    const out: MeasurementValue[] = [];
+    const push = (kind: MeasureKind, channel: MeasureChannel, v: number | null) =>
+      out.push({ kind, channel, value: v !== null && Number.isFinite(v) ? v : null, unit: MEASURE_INFO[kind].unit, stats: null });
+    for (const ch of [0, 1, 2] as const) {
+      if (!on[ch]) continue;
+      for (const kind of TABLE_KINDS) {
+        if (ch === 2) push(kind, ch, s.math.enabled ? measure(kind, this.mathV, cols, colDt) : null);
+        else push(kind, ch, s.channels[ch].enabled ? measure(kind, this.meas[ch], this.measN, this.measDt) : null);
+      }
+    }
+    if (on[0] && on[1]) {
+      const both = s.channels[0].enabled && s.channels[1].enabled;
+      for (const kind of ["delay", "phase"] as const) push(kind, 0, both ? measure(kind, this.meas[0], this.measN, this.measDt, this.meas[1]) : null);
+    }
+    this.tableValues = out;
+  }
+
   private computeMeasurements(cols: number, colDt: number, rec: Rec): void {
     this.toneCache.clear();
     const s = this.settings;
+    this.computeTable(cols, colDt);
     const key = JSON.stringify([s.measurements, s.channels, s.timebase, s.trigger, s.math]);
     if (key !== this.statsKey) {
       this.statsKey = key;
@@ -887,6 +914,7 @@ export class MockBackend implements Backend {
       clipping,
       calibrated: this.calibrated,
       measurements: this.measValues,
+      measureTable: this.tableValues,
       history: { count: this.history.length, index: this.historyIndex },
       perf: {
         bufferFill: this.live ? 0.02 + 0.03 * Math.abs(Math.sin(now * 0.7)) : 0,

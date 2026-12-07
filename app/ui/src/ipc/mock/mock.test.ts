@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultSettings, pickGain, zoomWording } from "../defaults";
 import { decodeFrame, findSection, type Frame } from "../frame";
-import { FrameFlag, SectionKind, type Status } from "../types";
+import { FrameFlag, SectionKind, TABLE_KINDS, type Status } from "../types";
 import { MockBackend, normaliseSettings } from "./backend";
 import { Fft, measure } from "./dsp";
 
@@ -111,6 +111,21 @@ describe("MockBackend", () => {
     expect(status).not.toBeNull();
     const freq = status!.measurements.find((m) => m.kind === "freq" && m.channel === 0);
     expect(freq?.value).toBeCloseTo(1000, -1);
+  });
+
+  it("fills the measurement table for each source switched on, then the pair", async () => {
+    const b = new MockBackend();
+    const s = defaultSettings();
+    s.measureTable = [true, true, false];
+    await b.applySettings(s);
+    const { status } = await collect(b, 120);
+    const t = status!.measureTable ?? [];
+    expect(t.length).toBe(2 * TABLE_KINDS.length + 2);
+    expect(t.slice(0, TABLE_KINDS.length).map((m) => m.kind)).toEqual([...TABLE_KINDS]);
+    expect(t.slice(TABLE_KINDS.length, 2 * TABLE_KINDS.length).every((m) => m.channel === 1)).toBe(true);
+    expect(t.at(-2)?.kind).toBe("delay");
+    expect(t.at(-1)?.kind).toBe("phase");
+    expect(t.find((m) => m.kind === "freq" && m.channel === 0)?.value).toBeCloseTo(1000, -1);
   });
 
   it("freezes on pause and regenerates the same record when re-rendered", async () => {

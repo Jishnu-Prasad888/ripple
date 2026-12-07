@@ -18,6 +18,7 @@ import { DecodeTable } from "./ui/decodetable";
 import { h } from "./ui/dom";
 import { CapturesBrowser, exportFlow, openCaptureFlow, SavePanel } from "./ui/files";
 import { MeasureStrip } from "./ui/measstrip";
+import { MeasureTable } from "./ui/measuretable";
 import { closeNumberEditor } from "./ui/numedit";
 import { CommandPalette, ShortcutSheet } from "./ui/palette";
 import { ControlPanel } from "./ui/panel";
@@ -115,8 +116,9 @@ async function main(): Promise<void> {
   const status = new StatusBar(app, act);
   panel = new ControlPanel(app, act);
   const strip = new MeasureStrip(app);
+  const table = new MeasureTable(app);
   scope.onReveal = (id) => panel?.reveal(id);
-  root.append(h("div", { class: "shell" }, status.el, h("main", { class: "stage" }, scope.el, strip.el), panel.el));
+  root.append(h("div", { class: "shell" }, status.el, h("main", { class: "stage" }, scope.el, table.el, strip.el), panel.el));
   installKeyboard(actions, hooks);
 
   // Draw text only once the bundled faces are ready, so canvas readouts use them.

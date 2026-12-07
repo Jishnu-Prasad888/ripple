@@ -28,6 +28,7 @@ const SECTION: Record<string, string> = {
   measurements: "Measurements",
   measureStats: "Measurements",
   measureGate: "Measurements",
+  measureTable: "Measurement table",
   calOutputHz: "Calibration output",
 };
 
@@ -48,7 +49,12 @@ export function changeLabel(path: string): string {
   for (let i = 1; i < parts.length; i++) {
     const p = parts[i] as string;
     if (/^\d+$/.test(p) && i === 1) {
-      prefix = head === "channels" ? `CH${Number(p) + 1}` : `${section} ${Number(p) + 1}`;
+      prefix =
+        head === "channels"
+          ? `CH${Number(p) + 1}`
+          : head === "measureTable"
+            ? `${section} · ${["CH1", "CH2", "Math"][Number(p)] ?? p}`
+            : `${section} ${Number(p) + 1}`;
     } else rest.push(words(p));
   }
   if (head === "measureStats") rest.push("statistics");
