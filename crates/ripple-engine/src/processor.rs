@@ -984,6 +984,7 @@ impl Processor {
         s.clipping = self.clipping;
         s.calibrated = self.calibrated;
         s.measurements.clone_from(&self.renderer.measurements);
+        s.measure_table.clone_from(&self.renderer.table);
         s.history = History {
             count: self.history.len(),
             index: self.history_index,

@@ -454,6 +454,30 @@ export class ControlPanel {
       });
     });
     const stats = this.add(toggle("Statistics", () => app.settings.measureStats, (v) => app.update((s) => (s.measureStats = v))));
+    // The table at the bottom: every measurement, for each source switched on.
+    const tableToggle = (ch: MeasureChannel, label: string) =>
+      this.add(
+        toggle(
+          label,
+          () => app.settings.measureTable[ch],
+          (v) =>
+            app.update((s) => {
+              s.measureTable[ch] = v;
+              // A source in the table should be on screen too.
+              if (v && ch < 2) s.channels[ch as 0 | 1].enabled = true;
+              if (v && ch === 2) s.math.enabled = true;
+            }),
+        ),
+      );
+    const table = h(
+      "div",
+      { class: "meas-table-ctl" },
+      h("p", { class: "mt-ctl-title" }, "Measurement table"),
+      tableToggle(0, "CH1").el,
+      tableToggle(1, "CH2").el,
+      tableToggle(2, "Math").el,
+      h("p", { class: "ctl-note" }, "All of Vpp, max, min, mean, RMS, amplitude, top, base, frequency, period, duty, widths, rise, fall and overshoot for each source, in a table below the waveform. With CH1 and CH2 both on, it adds their delay and phase."),
+    );
     const full = h("p", { class: "ctl-note" }, "Eight measurements at most. Remove one to add another.");
     const kindNote = h("p", { class: "ctl-note" });
     const syncNote = () => {
@@ -515,7 +539,7 @@ export class ControlPanel {
       setText(gateNote, text);
       gateNote.hidden = !text;
     });
-    return h("div", { class: "ctl-list" }, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el, gate.el, gateNote);
+    return h("div", { class: "ctl-list" }, table, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el, gate.el, gateNote);
   }
 
   private display(): HTMLElement {

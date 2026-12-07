@@ -89,6 +89,30 @@ export const MEASURE_KINDS: readonly MeasureKind[] = [
   "jitterpp",
 ];
 
+/**
+ * What the measurement table (v3) shows for each source, in order. Mirrors
+ * the engine's TABLE_KINDS.
+ */
+export const TABLE_KINDS: readonly MeasureKind[] = [
+  "vpp",
+  "vmax",
+  "vmin",
+  "vmean",
+  "vrms",
+  "vamp",
+  "vtop",
+  "vbase",
+  "freq",
+  "period",
+  "duty",
+  "pwidth",
+  "nwidth",
+  "rise",
+  "fall",
+  "overshoot",
+  "preshoot",
+];
+
 export type MeasureUnit = "V" | "s" | "Hz" | "%" | "°" | "W" | "dB" | "bits";
 
 export interface MeasureStats {
@@ -153,6 +177,11 @@ export interface Status {
   clipping: [boolean, boolean];
   calibrated: boolean;
   measurements: MeasurementValue[];
+  /**
+   * v3: the measurement table, source by source in TABLE_KINDS order; with
+   * both channels in it, CH1→CH2 delay and phase follow on channel 0.
+   */
+  measureTable?: MeasurementValue[];
   history: { count: number; index: number | null };
   perf: PerfInfo;
   messages: Badge[];
@@ -525,6 +554,8 @@ export interface Settings {
   math: MathSettings;
   measurements: MeasurementSlot[];
   measureStats: boolean;
+  /** v3: sources in the measurement table: CH1, CH2, Math. */
+  measureTable: [boolean, boolean, boolean];
   /** Where measurements look (v3): whole screen, between t0 and t1 (s from trigger), or the zoom window. */
   measureGate: MeasureGate;
   search: SearchSettings;

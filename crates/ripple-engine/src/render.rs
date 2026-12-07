@@ -102,6 +102,28 @@ const CURVE_SAMPLES: usize = 1 << 16;
 /// Most search hits sent per frame (section 10).
 pub const MAX_SEARCH_HITS: usize = 2000;
 
+/// What the measurement table shows for each source: every measurement of
+/// one channel's waveform, in display order.
+pub const TABLE_KINDS: &[MeasureKind] = &[
+    MeasureKind::Vpp,
+    MeasureKind::Vmax,
+    MeasureKind::Vmin,
+    MeasureKind::Vmean,
+    MeasureKind::Vrms,
+    MeasureKind::Vamp,
+    MeasureKind::Vtop,
+    MeasureKind::Vbase,
+    MeasureKind::Freq,
+    MeasureKind::Period,
+    MeasureKind::Duty,
+    MeasureKind::Pwidth,
+    MeasureKind::Nwidth,
+    MeasureKind::Rise,
+    MeasureKind::Fall,
+    MeasureKind::Overshoot,
+    MeasureKind::Preshoot,
+];
+
 pub struct Renderer {
     writer: FrameWriter,
     min: [Vec<f32>; 5],
@@ -128,6 +150,8 @@ pub struct Renderer {
     pub references: [Option<Reference>; 2],
     stats: Vec<Stats>,
     pub measurements: Vec<MeasurementValue>,
+    /// The measurement table (see `Settings::measure_table`).
+    pub table: Vec<MeasurementValue>,
     seq: u64,
     lanes: [Lane; 2],
     annotations: Vec<Annotation>,
@@ -180,6 +204,7 @@ impl Renderer {
             references: [None, None],
             stats: Vec::new(),
             measurements: Vec::new(),
+            table: Vec::new(),
             seq: 0,
             lanes: Default::default(),
             annotations: Vec::new(),
@@ -636,6 +661,7 @@ impl Renderer {
 
         if measure_now {
             self.measure(rec, cal, settings, &view);
+            self.measure_table(rec, cal, settings, &view);
         }
         (self.writer.finish(), info)
     }
@@ -1180,6 +1206,66 @@ impl Renderer {
                 stats: st,
             });
         }
+    }
+
+    /// Every `TABLE_KINDS` measurement for each source in the table, over
+    /// the same gate as the slots; then CH1→CH2 delay and phase when both
+    /// channels are in it.
+    fn measure_table(&mut self, rec: &Record, cal: &Calibration, settings: &Settings, view: &View) {
+        self.table.clear();
+        let on = settings.measure_table;
+        if !on.contains(&true) {
+            return;
+        }
+        let vf = rec.valid_from;
+        let r = Self::gate_range(settings, view, rec.len());
+        let r = r.start.max(vf)..r.end.max(vf);
+        let mut out = Vec::with_capacity(3 * TABLE_KINDS.len() + 2);
+        for ch in 0..3 {
+            if !on[ch] {
+                continue;
+            }
+            let unavailable = (ch < 2 && ch >= rec.channels)
+                || (ch == 2 && (!settings.math.enabled || self.math.len() < r.end));
+            if ch < 2 && !unavailable {
+                self.ensure_volts(rec, cal, settings, ch);
+            }
+            let analysis = (!unavailable).then(|| {
+                let data = if ch == 2 {
+                    &self.math[r.clone()]
+                } else {
+                    &self.volts[ch][r.clone()]
+                };
+                Analysis::for_kinds(data, view.dt, TABLE_KINDS.iter().copied())
+            });
+            for &kind in TABLE_KINDS {
+                out.push(MeasurementValue {
+                    kind,
+                    channel: ch as u8,
+                    value: analysis
+                        .as_ref()
+                        .and_then(|a| a.get(kind))
+                        .filter(|v| v.is_finite()),
+                    unit: MeasureKind::unit(kind),
+                    stats: None,
+                });
+            }
+        }
+        if on[0] && on[1] && rec.channels == 2 {
+            self.ensure_volts(rec, cal, settings, 0);
+            self.ensure_volts(rec, cal, settings, 1);
+            for kind in [MeasureKind::Delay, MeasureKind::Phase] {
+                let (a, b) = (&self.volts[0][r.clone()], &self.volts[1][r.clone()]);
+                out.push(MeasurementValue {
+                    kind,
+                    channel: 0,
+                    value: measure::measure_pair(kind, a, b, view.dt).filter(|v| v.is_finite()),
+                    unit: MeasureKind::unit(kind),
+                    stats: None,
+                });
+            }
+        }
+        self.table = out;
     }
 
     /// Sample range measurements use: the screen, the span between the

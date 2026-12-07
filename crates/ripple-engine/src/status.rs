@@ -207,6 +207,10 @@ pub struct Status {
     pub clipping: [bool; 2],
     pub calibrated: bool,
     pub measurements: Vec<MeasurementValue>,
+    /// v3: the measurement table, source by source in `TABLE_KINDS` order;
+    /// with both channels in the table, CH1→CH2 delay and phase follow on
+    /// channel 0. Empty when no source is in the table.
+    pub measure_table: Vec<MeasurementValue>,
     pub history: History,
     pub perf: Perf,
     pub messages: Vec<Badge>,
@@ -236,6 +240,7 @@ impl Default for Status {
             clipping: [false; 2],
             calibrated: false,
             measurements: Vec::new(),
+            measure_table: Vec::new(),
             history: History::default(),
             perf: Perf::default(),
             messages: Vec::new(),

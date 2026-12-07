@@ -31,6 +31,9 @@ pub struct Settings {
     pub analysis: AnalysisSettings,
     pub measurements: Vec<MeasurementSel>,
     pub measure_stats: bool,
+    /// Measurement table (v3): every single-channel measurement for each
+    /// source switched on here (CH1, CH2, Math), in `Status.measureTable`.
+    pub measure_table: [bool; 3],
     /// Which part of the record measurements use (v3).
     pub measure_gate: MeasureGate,
     /// Event search over the whole record (v3).
@@ -1013,6 +1016,7 @@ impl Default for Settings {
             math: MathSettings::default(),
             decoders: std::array::from_fn(|_| DecoderSettings::default()),
             analysis: AnalysisSettings::default(),
+            measure_table: [false; 3],
             measurements: vec![
                 MeasurementSel {
                     kind: MeasureKind::Freq,
