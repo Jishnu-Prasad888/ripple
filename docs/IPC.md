@@ -98,6 +98,7 @@ interface Status {
   clipping: [boolean, boolean];   // raw 0 or 255 seen in the last record
   calibrated: boolean;            // calibration loaded for this device
   measurements: MeasurementValue[];
+  measureTable: MeasurementValue[];  // v3: see "Measurement table"; [] when off, stats always null
   history: { count: number; index: number | null }; // index set while browsing
   perf: {
     bufferFill: number;           // 0..1
@@ -169,6 +170,7 @@ interface Settings {
           a: 0 | 1; b: 0 | 1; cutoffHz: number; voltsPerDiv: number; offset: number };
   measurements: { kind: MeasureKind; channel: 0 | 1 | 2 }[];   // up to 8
   measureStats: boolean;
+  measureTable: [boolean, boolean, boolean];            // v3: CH1, CH2, Math in the measurement table; default all false
   measureGate: { mode: "screen" | "cursors" | "zoom";   // v3; default "screen"
                  t0: number; t1: number };              // s from trigger, ±1e4, for "cursors"
   search: { enabled: boolean;                           // v3: hits in section 10
@@ -594,3 +596,20 @@ The demo parts are a 2.2 kΩ resistor, a silicon diode, a 1 µF capacitor
 (100 nF with the calibration drive), nothing and a short, behind
 `analysis.curve.ohms`, with the calibration output's 0–2 V square or a
 2 V-peak sine at `toneHz` for the other drives.
+
+### Measurement table (v3)
+
+`Settings.measureTable` switches CH1, CH2 and Math into a table of every
+single-channel measurement, separate from the eight `measurements` slots.
+For each source switched on, in CH1, CH2, Math order, `Status.measureTable`
+carries one `MeasurementValue` per kind in this order:
+
+`vpp vmax vmin vmean vrms vamp vtop vbase freq period duty pwidth nwidth
+rise fall overshoot preshoot`
+
+With CH1 and CH2 both in the table and both enabled, `delay` and `phase`
+of CH2 relative to CH1 follow, on channel 0. The table uses the same gate
+(`measureGate`) and rate (10 Hz) as the slots, keeps no statistics, and a
+source that is off (or Math while `math.enabled` is false) still has its
+entries, with `value: null`. The frontend mirrors the kind list as
+`TABLE_KINDS`.
