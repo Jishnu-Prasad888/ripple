@@ -1,0 +1,62 @@
+name: Release
+
+# Push a tag like v0.2.0 to build the Linux bundles (.deb and .AppImage)
+# and publish them as a GitHub release. Release builds run here, never on
+# a developer machine.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    # The oldest supported Ubuntu: an AppImage runs on systems at least as
+    # new as the one that built it.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            libasound2-dev pkg-config file
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - name: Build the frontend (embedded by the app crate)
+        working-directory: app/ui
+        run: npm ci && npm run build
+      - name: Check the tag matches the app version
+        run: |
+          want="v$(node -p "require('./app/tauri.conf.json').version")"
+          if [ "$want" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match app version $want" >&2
+            exit 1
+          fi
+      - name: Build the bundles and publish the release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: app
+          tagName: ${{ github.ref_name }}
+          releaseName: Ripple ${{ github.ref_name }}
+          releaseBody: |
+            Linux builds for the Hantek 6022BE.
+
+            - **.deb** (Debian, Ubuntu, Pop!_OS): `sudo apt install ./Ripple_*.deb`. It also installs the udev rule for the scope.
+            - **.AppImage** (any distribution): `chmod +x Ripple_*.AppImage` and run it. Install the udev rule once as the README describes, so the scope works without root.
+          generateReleaseNotes: true
+          releaseDraft: false
+          prerelease: false
