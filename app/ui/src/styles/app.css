@@ -2448,3 +2448,395 @@ kbd {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
 }
+
+/* Math formula */
+
+.formula-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+.formula-input {
+  width: 100%;
+  font: 500 var(--fs-m) / 1 var(--mono);
+}
+
+.formula-input.invalid {
+  border-color: var(--error);
+}
+
+.formula-msg {
+  margin: 0;
+}
+
+.formula-msg.error {
+  color: var(--error);
+}
+
+.formula-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--sunken);
+  color: var(--text-dim);
+  font: 500 var(--fs-s) / 1 var(--mono);
+  cursor: pointer;
+}
+
+.chip-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text-faint) 70%, var(--line-strong));
+}
+
+/* Plot sheets: jitter, trend, spectrogram */
+
+.sheet.plotsheet {
+  width: 560px;
+}
+
+.plot-canvas {
+  display: block;
+  width: 100%;
+  height: 220px;
+  margin-top: 6px;
+  border-radius: var(--r-s);
+}
+
+.plot-canvas.tall {
+  height: 300px;
+}
+
+.plot-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 6px 12px;
+  margin-top: 10px;
+}
+
+.plot-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.plot-stat span {
+  font-size: var(--fs-s);
+  color: var(--text-faint);
+}
+
+.plot-stat b {
+  font: 500 var(--fs-m) / 1.1 var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.spec-axis {
+  position: relative;
+  height: 16px;
+  margin-top: 4px;
+}
+
+.spec-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font: 500 10px / 1 var(--mono);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.spec-axis span:first-child {
+  transform: none;
+}
+
+/* Search */
+
+.sheet.search {
+  width: 520px;
+}
+
+.srch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.srch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-s);
+  color: var(--text-faint);
+}
+
+.srch-num {
+  width: 120px;
+  font-family: var(--mono);
+}
+
+.srch-num.invalid {
+  border-color: var(--error);
+}
+
+.srch-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.srch-hint {
+  margin: 8px 0 0;
+}
+
+.dt tr.cur td {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* sigrok lane options (v3) */
+.sigrok-opt {
+  width: 150px;
+  height: 28px;
+  font: 500 var(--fs-m) / 1 var(--mono);
+}
+
+.sigrok-opt.invalid {
+  border-color: var(--error);
+}
+
+.sigrok-missing {
+  color: var(--text-dim);
+  user-select: text;
+}
+
+.ctl-note.error {
+  color: var(--error);
+}
+
+/* Remote control and actions */
+
+.sheet.automation {
+  width: 440px;
+}
+
+.automation .sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auto-head {
+  margin: 10px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  font-size: var(--fs-m);
+  font-weight: 650;
+}
+
+.auto-head:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.automation .sheet-lede {
+  margin-bottom: 4px;
+}
+
+.field.auto-num {
+  width: 96px;
+  font-family: var(--mono);
+  text-align: right;
+}
+
+.auto-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
+.auto-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+.auto-actions.off {
+  opacity: 0.55;
+}
+
+.auto-cmd-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field.auto-cmd {
+  font-family: var(--mono);
+  font-size: var(--fs-s);
+}
+
+.auto-example {
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--sunken);
+  color: var(--text-dim);
+  font: 450 var(--fs-s) / 1.5 var(--mono);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* Component tester */
+
+.curve-readout {
+  margin: 2px 0 0;
+  color: var(--text);
+  font: 600 var(--fs-m) / 1.3 var(--mono);
+}
+
+.curve-readout:empty {
+  display: none;
+}
+
+/* Measurement table (above the measurement strip) */
+
+.mtable {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--chrome);
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.mtable[hidden] {
+  display: none;
+}
+
+.mt-scroll {
+  overflow-x: auto;
+}
+
+.mt {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.mt th,
+.mt td {
+  padding: 4px 8px;
+  white-space: nowrap;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+
+.mt thead th {
+  position: sticky;
+  top: 0;
+  background: var(--chrome);
+  color: var(--text-faint);
+  font: 600 var(--fs-xs) / 1.2 var(--ui);
+  letter-spacing: 0.02em;
+}
+
+.mt td {
+  color: var(--text);
+  font: 500 var(--fs-m) / 1.3 var(--mono);
+  /* Wide enough for "-888.8 mV": columns keep their width as digits change. */
+  min-width: 10ch;
+}
+
+.mt td.na {
+  color: var(--text-faint);
+}
+
+.mt .mt-src {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--chrome);
+  text-align: left;
+  color: var(--text-dim);
+  font: 600 var(--fs-s) / 1.2 var(--ui);
+  border-right: 1px solid var(--line);
+}
+
+.mt tbody .mt-src {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mt tr[data-ch="0"] {
+  --c: var(--ch1);
+}
+.mt tr[data-ch="1"] {
+  --c: var(--ch2);
+}
+.mt tr[data-ch="2"] {
+  --c: var(--math);
+}
+
+.mt tbody tr {
+  box-shadow: inset 2px 0 0 var(--c);
+}
+
+.mt-pair {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  color: var(--text-dim);
+  font: 600 var(--fs-s) / 1.3 var(--ui);
+}
+
+.mt-pair[hidden] {
+  display: none;
+}
+
+.mt-pk {
+  margin-right: 6px;
+}
+
+.mt-pn {
+  color: var(--text-faint);
+  margin-left: 10px;
+}
+
+.mt-pv {
+  color: var(--text);
+  font: 500 var(--fs-m) / 1.3 var(--mono);
+}
+
+.mt-pv.na {
+  color: var(--text-faint);
+}
+
+.mt-ctl-title {
+  margin: 2px 0 2px;
+  color: var(--text-dim);
+  font: 600 var(--fs-s) / 1.3 var(--ui);
+}
+
+.meas-table-ctl {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}

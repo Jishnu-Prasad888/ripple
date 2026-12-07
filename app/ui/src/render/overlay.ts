@@ -9,10 +9,11 @@
 
 import { MEASURE_INFO, zoomWording } from "../ipc/defaults";
 import { annotationAt, annotationCount, histogramView, type Annotation, type Frame } from "../ipc/frame";
-import { FrameFlag, REF_SLOTS, type Settings, type Status } from "../ipc/types";
+import { FrameFlag, REF_SLOTS, type DecoderSettings, type Settings, type Status } from "../ipc/types";
 import {
   annotationStyle,
   annotationTexts,
+  curveText,
   decoderBits,
   decoderColorChannel,
   decoderName,
@@ -21,8 +22,10 @@ import {
   triggerSummary,
   triggerTypeName,
   triggerUsesLevel,
+  type AnnotationStyle,
 } from "../state/describe";
 import type { Extras } from "../state/extras";
+import { laneRow, type SigrokStore } from "../state/sigrok";
 import type { ViewState } from "../state/view";
 import { formatScale, formatSI } from "../util/si";
 import {
@@ -39,6 +42,7 @@ import {
   zoomWindow,
   type Layout,
   type Rect,
+  type TimeWindow,
 } from "./layout";
 import type { SpectrumInfo } from "./renderer";
 import { channelColor, hexToRgb, rgbCss, type Palette } from "./theme";
@@ -83,6 +87,8 @@ export interface OverlayInput {
   print?: boolean;
   /** Latest decoder lanes, histogram and eye density. */
   extras?: Extras;
+  /** sigrok lane results (v3). */
+  sigrok?: SigrokStore;
   /** Mask counts since the last reset. */
   mask?: { tested: number; failed: number } | null;
   /** Columns of the current frame outside the mask. */
@@ -101,6 +107,7 @@ const MATH_SYMBOL: Record<string, string> = {
 
 export function mathLabel(s: Settings): string {
   const m = s.math;
+  if (m.op === "formula") return m.formula.length > 28 ? `${m.formula.slice(0, 27)}…` : m.formula;
   const a = `CH${m.a + 1}`;
   const b = `CH${m.b + 1}`;
   if (m.op in MATH_SYMBOL) return `${a} ${MATH_SYMBOL[m.op]} ${b}`;
@@ -172,6 +179,7 @@ export class Overlay {
       this.drawGroundMarkers(o);
       this.drawTriggerMarkers(o);
       this.drawCursors(o);
+      this.drawSearchMarks(o);
       this.drawMaskReadout(o);
     } else if (l.xy) {
       this.drawXyLabels(o, l.xy);
@@ -352,6 +360,56 @@ export class Overlay {
   }
 
   // ---- cursors ----
+
+  /** Search hits: a small tick on the top edge for each, the current one larger. */
+  private drawSearchMarks(o: OverlayInput): void {
+    if (!o.view.searchMarks.length || o.print) return;
+    this.searchMarksIn(o, o.layout.detail, detailWindow(o.settings));
+    // With the zoom window on, the overview shows where every hit is.
+    if (o.layout.zoom && o.layout.yt !== o.layout.detail) this.searchMarksIn(o, o.layout.yt, mainWindow(o.settings));
+  }
+
+  private searchMarksIn(o: OverlayInput, r: Rect, win: TimeWindow): void {
+    const marks = o.view.searchMarks;
+    const ctx = this.ctx;
+    const d = this.dpr;
+    ctx.save();
+    const tri = (x: number, size: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x - size, r.y);
+      ctx.lineTo(x + size, r.y);
+      ctx.lineTo(x, r.y + size * 1.4);
+      ctx.closePath();
+      ctx.fill();
+    };
+    ctx.fillStyle = this.p.textDim;
+    ctx.globalAlpha = 0.85;
+    let lastX = -Infinity;
+    for (let i = 0; i < marks.length; i++) {
+      if (i === o.view.searchCurrent) continue;
+      const x = winToX(r, win, marks[i] as number);
+      if (x < r.x || x > r.x + r.w || x - lastX < 2 * d) continue;
+      lastX = x;
+      tri(x, 3.5 * d);
+    }
+    const cur = marks[o.view.searchCurrent];
+    if (cur !== undefined) {
+      const x = winToX(r, win, cur);
+      if (x >= r.x && x <= r.x + r.w) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = this.p.info;
+        tri(x, 5.5 * d);
+        ctx.strokeStyle = this.p.info;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = d;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, r.y);
+        ctx.lineTo(Math.round(x) + 0.5, r.y + r.h);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
 
   private drawCursors(o: OverlayInput): void {
     const { settings: s, layout: l, view } = o;
@@ -691,6 +749,19 @@ export class Overlay {
     const d = this.dpr;
     ctx.font = this.font(11.5, false, 600);
     ctx.textAlign = "left";
+    const curve = s.analysis.curve;
+    if (curve.enabled) {
+      // Component tester: X is the part's voltage, Y its current
+      // ((CH2 − CH1) / R, scaled by CH2's V/div).
+      ctx.fillStyle = this.p.channels[0];
+      ctx.fillText(`X  V part  ${formatScale(s.channels[0].voltsPerDiv, "V")}/div`, r.x + 10 * d, r.y + 14 * d);
+      ctx.fillStyle = this.p.channels[1];
+      ctx.fillText(`Y  I  ${formatScale(s.channels[1].voltsPerDiv / curve.ohms, "A")}/div`, r.x + 10 * d, r.y + 32 * d);
+      ctx.font = this.font(13, false, 650);
+      ctx.fillStyle = this.p.text;
+      ctx.fillText(curveText(o.status.curve), r.x + 10 * d, r.y + r.h - 12 * d);
+      return;
+    }
     ctx.fillStyle = this.p.channels[0];
     ctx.fillText(`X  CH1  ${formatScale(s.channels[0].voltsPerDiv, "V")}/div`, r.x + 10 * d, r.y + 14 * d);
     ctx.fillStyle = this.p.channels[1];
@@ -906,17 +977,16 @@ export class Overlay {
       const hh = r.h - 6 * d;
       const ym = y0 + hh / 2;
       ctx.lineWidth = d;
-      for (let i = 0; i < n && ref; i++) {
-        annotationAt(ref.frame, ref.sec, i, a);
-        const x0 = winToX(r, win, a.t0);
-        const x1 = winToX(r, win, a.t1);
-        if (x1 < r.x || x0 > r.x + r.w) continue;
-        const style = annotationStyle(a.code);
+      /** One annotation box from t0 to t1 with the first text that fits. */
+      const box = (t0: number, t1: number, style: AnnotationStyle, texts: () => string[]) => {
+        const x0 = winToX(r, win, t0);
+        const x1 = winToX(r, win, t1);
+        if (x1 < r.x || x0 > r.x + r.w) return;
         const bw = x1 - x0;
         if (bw < 3 * d) {
           ctx.fillStyle = style === "error" ? p.error : rgbCss(rgb, 0.7);
           ctx.fillRect(x0, y0, Math.max(d, bw), hh);
-          continue;
+          return;
         }
         const inset = Math.min(4 * d, bw / 4);
         ctx.beginPath();
@@ -949,13 +1019,28 @@ export class Overlay {
         const vx0 = Math.max(x0, r.x);
         const vx1 = Math.min(x1, r.x + r.w);
         const room = vx1 - vx0 - 2 * inset - 2 * d;
-        if (room < cw) continue;
-        for (const t of annotationTexts(a.code, a.value, dec.format, bits)) {
+        if (room < cw) return;
+        for (const t of texts()) {
           if (t.length * cw <= room) {
             ctx.fillStyle = text;
             ctx.fillText(t, (vx0 + vx1) / 2, ym + 0.5 * d);
             break;
           }
+        }
+      };
+      for (let i = 0; i < n && ref; i++) {
+        annotationAt(ref.frame, ref.sec, i, a);
+        const { t0, t1, code, value } = a;
+        box(t0, t1, annotationStyle(code), () => annotationTexts(code, value, dec.format, bits, { span: t1 - t0, servo: dec.kind === "pwm" && dec.pwm.servo }));
+      }
+      const sr = dec.kind === "sigrok" ? o.sigrok?.lanes[lane]?.result : null;
+      let shown = 0;
+      if (sr) {
+        const row = laneRow(sr, dec.sigrok);
+        for (const it of sr.items) {
+          if (it.row !== row || it.t1 < win.left || it.t0 > win.left + win.span) continue;
+          shown++;
+          box(it.t0, it.t1, it.error ? "error" : "data", () => it.texts);
         }
       }
       ctx.restore();
@@ -969,10 +1054,11 @@ export class Overlay {
       ctx.fillRect(r.x, r.y + 4 * d, 3 * d, r.h - 8 * d);
       ctx.textAlign = "left";
       ctx.fillText(name, r.x + 8 * d, ym + 0.5 * d);
-      if (!ref) {
-        ctx.fillStyle = p.textFaint;
+      const note = dec.kind === "sigrok" ? sigrokNote(lane, dec, o.sigrok, shown) : ref ? "" : "No traffic decoded yet";
+      if (note) {
+        ctx.fillStyle = note.startsWith("!") ? p.error : p.textFaint;
         ctx.font = this.font(11, false, 500);
-        ctx.fillText("No traffic decoded yet", r.x + tw + 24 * d, ym + 0.5 * d);
+        ctx.fillText(note.replace(/^!/, ""), r.x + tw + 24 * d, ym + 0.5 * d);
       }
     }
   }
@@ -1081,3 +1167,16 @@ export function measurementText(kind: keyof typeof MEASURE_INFO, value: number |
   return formatSI(value, info.unit);
 }
 
+
+/** What a sigrok lane says when it has nothing (or something wrong) to show; "!" marks an error. */
+function sigrokNote(lane: 0 | 1, dec: DecoderSettings, store: SigrokStore | undefined, shown: number): string {
+  if (!store) return "";
+  const st = store.status;
+  if (!st) return "Loading sigrok decoders…";
+  if (!st.available) return "!sigrok is not available: see the Decode panel";
+  if (!dec.sigrok.decoder) return "Choose a sigrok decoder in the Decode panel";
+  const l = store.lanes[lane];
+  if (l.error) return `!${l.error}`;
+  if (!l.result) return "Decoding…";
+  return shown ? "" : "Nothing decoded in this row on screen";
+}

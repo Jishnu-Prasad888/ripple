@@ -2,13 +2,15 @@
 // Math, References, Decoders, Analysis, Calibration output.
 
 import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES, zoomWording } from "../ipc/defaults";
-import { MEASURE_KINDS, REF_SLOTS, type DecoderSettings, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
+import { MEASURE_KINDS, REF_SLOTS, type CurveDrive, type DecoderSettings, type DemoPart, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
-import { decoderSummary, sourceName, triggerTypeName } from "../state/describe";
+import { curveText, decoderChannels, decoderColorChannel, decoderName, decoderSummary, sourceName, triggerTypeName } from "../state/describe";
+import { Formula, FORMULA_MAX_LEN } from "../state/formula";
 import { formatPoints, formatRate, formatScale, formatSI } from "../util/si";
 import type { Action } from "./actions";
 import { group, segmented, select, stepper, toggle, type Control } from "./controls";
+import { sigrokControls } from "./sigrokpanel";
 import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
 
 /** Panel pages, in rail order; each holds one or more sections. */
@@ -21,7 +23,7 @@ export const PANEL_TABS = [
   { id: "display", title: "Display", icon: ICONS.display, sections: ["display"] },
   { id: "analysis", title: "Analysis", icon: ICONS.analysis, sections: ["analysis"] },
   { id: "decode", title: "Decode", icon: ICONS.decode, sections: ["decoders"] },
-  { id: "tools", title: "Tools", icon: ICONS.tools, sections: ["calout"] },
+  { id: "tools", title: "Tools", icon: ICONS.tools, sections: ["calout", "curve"] },
 ] as const;
 
 const SECTION_TITLES: Record<string, string> = {
@@ -35,6 +37,7 @@ const SECTION_TITLES: Record<string, string> = {
   analysis: "Analysis",
   decoders: "Protocol decoders",
   calout: "Calibration output",
+  curve: "Component tester",
 };
 
 export class ControlPanel {
@@ -61,6 +64,7 @@ export class ControlPanel {
       analysis: () => this.analysis(),
       decoders: () => this.decoders(),
       calout: () => this.calOutput(),
+      curve: () => this.curve(),
     };
     const accents: Record<string, string> = { math: "var(--math)", refs: "var(--ref)" };
 
@@ -182,6 +186,10 @@ export class ControlPanel {
         item("calibration", "Calibrate", ICONS.wand, "Measure offsets and gains with the wizard"),
         item("probe-comp", "Probe compensation", ICONS.single, "Adjust a ×10 probe against the square wave"),
         item("bode", "Bode plot", ICONS.bode, "Frequency response through the sound card"),
+        item("search", "Search", ICONS.search, "Find edges, runts, glitches and decoded bytes"),
+        item("jitter", "Jitter", ICONS.jitter, "Timing histogram of single periods"),
+        item("trend", "Trend", ICONS.trend, "Any measurement plotted over time"),
+        item("spectrogram", "Spectrogram", ICONS.waterfall, "FFT waterfall, newest at the top"),
         item("logger", "Data logger", ICONS.rec, "Record measurements over time"),
         item("captures", "Captures", ICONS.folder, "Browse saved .ripple captures"),
         item("setups", "Setups", ICONS.layers, "Save and recall instrument settings"),
@@ -416,7 +424,14 @@ export class ControlPanel {
       t2.el.hidden = !(pc === "within" || pc === "outside");
       decValue.el.hidden = t().decode.match !== "value";
       const lane = app.settings.decoders[t().decode.lane];
-      setText(decNote, lane?.enabled ? `On ${decoderSummary(lane)}` : `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`);
+      setText(
+        decNote,
+        !lane?.enabled
+          ? `Lane ${t().decode.lane + 1} is off: turn it on under Decoders.`
+          : lane.kind === "sigrok"
+            ? `Lane ${t().decode.lane + 1} runs a sigrok decoder, which decodes after capture and cannot trigger. Use a built-in protocol for decode triggers.`
+            : `On ${decoderSummary(lane)}`,
+      );
       toggleClass(decNote, "warn", !lane?.enabled);
       (source.el.querySelectorAll(".seg-btn")[2] as HTMLButtonElement).disabled = !app.settings.math.enabled;
     });
@@ -439,6 +454,30 @@ export class ControlPanel {
       });
     });
     const stats = this.add(toggle("Statistics", () => app.settings.measureStats, (v) => app.update((s) => (s.measureStats = v))));
+    // The table at the bottom: every measurement, for each source switched on.
+    const tableToggle = (ch: MeasureChannel, label: string) =>
+      this.add(
+        toggle(
+          label,
+          () => app.settings.measureTable[ch],
+          (v) =>
+            app.update((s) => {
+              s.measureTable[ch] = v;
+              // A source in the table should be on screen too.
+              if (v && ch < 2) s.channels[ch as 0 | 1].enabled = true;
+              if (v && ch === 2) s.math.enabled = true;
+            }),
+        ),
+      );
+    const table = h(
+      "div",
+      { class: "meas-table-ctl" },
+      h("p", { class: "mt-ctl-title" }, "Measurement table"),
+      tableToggle(0, "CH1").el,
+      tableToggle(1, "CH2").el,
+      tableToggle(2, "Math").el,
+      h("p", { class: "ctl-note" }, "All of Vpp, max, min, mean, RMS, amplitude, top, base, frequency, period, duty, widths, rise, fall and overshoot for each source, in a table below the waveform. With CH1 and CH2 both on, it adds their delay and phase."),
+    );
     const full = h("p", { class: "ctl-note" }, "Eight measurements at most. Remove one to add another.");
     const kindNote = h("p", { class: "ctl-note" });
     const syncNote = () => {
@@ -500,7 +539,7 @@ export class ControlPanel {
       setText(gateNote, text);
       gateNote.hidden = !text;
     });
-    return h("div", { class: "ctl-list" }, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el, gate.el, gateNote);
+    return h("div", { class: "ctl-list" }, table, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el, gate.el, gateNote);
   }
 
   private display(): HTMLElement {
@@ -570,6 +609,8 @@ export class ControlPanel {
     const cutoff = this.add(stepper(app, "cutoff", "Cutoff"));
     const b = this.add(segmented("B", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => m().b, (v) => app.update((s) => (s.math.b = v))));
     const label = h("p", { class: "ctl-note math-label" });
+    const formula = this.add(formulaField(app));
+    const a = this.add(segmented("A", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => m().a, (v) => app.update((s) => (s.math.a = v))));
     const c = group("ctl-list", [
       this.add(toggle("Math on", () => m().enabled, (v) => app.update((s) => (s.math.enabled = v)))),
       this.add(
@@ -584,12 +625,14 @@ export class ControlPanel {
             { value: "differentiate", label: "dA/dt" },
             { value: "lowpass", label: "Low-pass A" },
             { value: "highpass", label: "High-pass A" },
+            { value: "formula", label: "Formula" },
           ],
           () => m().op,
           (v) => app.update((s) => (s.math.op = v)),
         ),
       ),
-      this.add(segmented("A", [{ value: 0, label: "CH1" }, { value: 1, label: "CH2" }], () => m().a, (v) => app.update((s) => (s.math.a = v)))),
+      formula,
+      a,
       b,
       cutoff,
       this.add(stepper(app, "vpd:2", "Scale")),
@@ -598,6 +641,8 @@ export class ControlPanel {
     c.el.prepend(label);
     this.dynamic.push(() => {
       const op = m().op;
+      formula.el.hidden = op !== "formula";
+      a.el.hidden = op === "formula";
       b.el.hidden = !(op === "add" || op === "sub" || op === "mul" || op === "div");
       cutoff.el.hidden = !(op === "lowpass" || op === "highpass");
       setText(label, m().enabled ? mathLabel(app.settings) : "Off. Combine or filter the channels.");
@@ -631,7 +676,7 @@ export class ControlPanel {
     const app = this.app;
     const lanes = ([0, 1] as const).map((lane) => this.decoderLane(lane));
     const table = h("button", { class: "btn-small wide", type: "button", onclick: () => this.act("decode-table")?.run() }, "Decoded data…");
-    return h("div", { class: "ctl-list" }, ...lanes, h("div", { class: "ctl-actions" }, table), this.note(() => (app.settings.decoders.some((d) => d.enabled) ? "" : "Two lanes of UART, I²C or SPI under the waveform.")));
+    return h("div", { class: "ctl-list" }, ...lanes, h("div", { class: "ctl-actions" }, table), this.note(() => (app.settings.decoders.some((d) => d.enabled) ? "" : "Two lanes of UART, I²C, SPI, 1-Wire, WS2812, NEC IR, PWM or CAN under the waveform.")));
   }
 
   private decoderLane(lane: 0 | 1): HTMLElement {
@@ -724,6 +769,33 @@ export class ControlPanel {
       ],
       [h("p", { class: "ctl-note" }, "Two channels leave no chip select: a word starts at the first clock edge after an idle gap of at least the word gap.")],
     );
+    // Single-line protocols (v3).
+    const onewire = group("sub-list", [this.add(segmented("Channel", chOpts, () => d().onewire.channel, (v) => upd((x) => (x.onewire.channel = v))))], [
+      h("p", { class: "ctl-note" }, "Standard speed. Needs at least 1 MS/s: a 1 bit is a low pulse under 15 µs."),
+    ]);
+    const ws = group("sub-list", [this.add(segmented("Channel", chOpts, () => d().ws2812.channel, (v) => upd((x) => (x.ws2812.channel = v))))], [
+      h("p", { class: "ctl-note" }, "Shows each LED as #RRGGBB. Bits are 1.25 µs long: use 16 MS/s or more."),
+    ]);
+    const nec = group("sub-list", [
+      this.add(segmented("Channel", chOpts, () => d().nec.channel, (v) => upd((x) => (x.nec.channel = v)))),
+      this.add(segmented("Marks", [{ value: "low", label: "Low (IR receiver)" }, { value: "high", label: "High" }], () => (d().nec.activeLow ? "low" : "high"), (v) => upd((x) => (x.nec.activeLow = v === "low")))),
+    ]);
+    const pwm = group("sub-list", [
+      this.add(segmented("Channel", chOpts, () => d().pwm.channel, (v) => upd((x) => (x.pwm.channel = v)))),
+      this.add(segmented("Pulses", [{ value: "high", label: "High" }, { value: "low", label: "Low" }], () => (d().pwm.activeLow ? "low" : "high"), (v) => upd((x) => (x.pwm.activeLow = v === "low")))),
+      this.add(segmented("Show", [{ value: "duty", label: "Duty & frequency" }, { value: "servo", label: "Pulse µs (servo)" }], () => (d().pwm.servo ? "servo" : "duty"), (v) => upd((x) => (x.pwm.servo = v === "servo")))),
+    ]);
+    const can = group(
+      "sub-list",
+      [
+        this.add(segmented("Channel", chOpts, () => d().can.channel, (v) => upd((x) => (x.can.channel = v)))),
+        this.add(stepper(app, `canrate:${lane}`, "Bit rate")),
+        this.add(segmented("Dominant", [{ value: "low", label: "Low (RX pin)" }, { value: "high", label: "High" }], () => (d().can.invert ? "high" : "low"), (v) => upd((x) => (x.can.invert = v === "high")))),
+      ],
+      [h("p", { class: "ctl-note" }, "Probe a transceiver's RX pin, or CAN-H with the ground clip on CAN-L. The CRC is checked; at least 10 samples per bit decode reliably.")],
+    );
+    const sg = this.add(sigrokControls(app, lane));
+    let fmt: Control | null = null;
     // Logic thresholds per channel the lane reads; Auto = midway between levels.
     const thr = ([0, 1] as const).map((ch) => {
       const st = this.add(stepper(app, `thr:${lane}:${ch}`, `CH${ch + 1} threshold`));
@@ -738,18 +810,24 @@ export class ControlPanel {
       "ch-body",
       [
         this.add(
-          segmented(
+          select(
             "Protocol",
             [
               { value: "uart", label: "UART" },
               { value: "i2c", label: "I²C" },
               { value: "spi", label: "SPI" },
+              { value: "onewire", label: "1-Wire" },
+              { value: "ws2812", label: "WS2812 LEDs" },
+              { value: "nec", label: "NEC infrared" },
+              { value: "pwm", label: "PWM / servo" },
+              { value: "can", label: "CAN" },
+              { value: "sigrok", label: "sigrok decoder…" },
             ],
             () => d().kind,
             (v) => upd((x) => (x.kind = v)),
           ),
         ),
-        this.add(
+        (fmt = this.add(
           segmented(
             "Show as",
             [
@@ -761,22 +839,31 @@ export class ControlPanel {
             () => d().format,
             (v) => upd((x) => (x.format = v)),
           ),
-        ),
+        )),
       ],
-      [uart.el, i2c.el, spi.el, ...thr.map((t) => t.row)],
+      [uart.el, i2c.el, spi.el, onewire.el, ws.el, nec.el, pwm.el, can.el, sg.el, ...thr.map((t) => t.row)],
     );
-    this.controls.push(uart, i2c, spi);
+    this.controls.push(uart, i2c, spi, onewire, ws, nec, pwm, can);
     const card = h("div", { class: "ch-card lane-card" }, head, body.el);
     this.dynamic.push(() => {
       const x = d();
-      const col = x.kind === "uart" ? x.uart.channel : x.kind === "i2c" ? x.i2c.sda : x.spi.data;
-      card.style.setProperty("--ch", `var(--ch${col + 1})`);
+      card.style.setProperty("--ch", `var(--ch${decoderColorChannel(x) + 1})`);
       toggleClass(card, "off", !x.enabled);
-      setText(summary, x.enabled ? decoderSummary(x).replace(/^(UART|I²C|SPI) /, "") : "");
+      const name = decoderName(x);
+      const sum = decoderSummary(x);
+      setText(summary, x.enabled ? (sum.startsWith(`${name} `) ? sum.slice(name.length + 1) : sum) : "");
       uart.el.hidden = x.kind !== "uart";
       i2c.el.hidden = x.kind !== "i2c";
       spi.el.hidden = x.kind !== "spi";
-      const used = x.kind === "uart" ? [x.uart.channel] : [0, 1];
+      onewire.el.hidden = x.kind !== "onewire";
+      ws.el.hidden = x.kind !== "ws2812";
+      nec.el.hidden = x.kind !== "nec";
+      pwm.el.hidden = x.kind !== "pwm";
+      can.el.hidden = x.kind !== "can";
+      sg.el.hidden = x.kind !== "sigrok";
+      // sigrok decoders format their own text.
+      if (fmt) fmt.el.hidden = x.kind === "sigrok";
+      const used: number[] = decoderChannels(x);
       for (const t of thr) {
         t.row.hidden = !used.includes(t.ch);
         toggleClass(t.row, "auto", x.threshold[t.ch] === null);
@@ -885,6 +972,116 @@ export class ControlPanel {
     );
   }
 
+  /** Component tester: a part behind a series resistor, its I–V curve in XY. */
+  private curve(): HTMLElement {
+    const app = this.app;
+    const c = () => app.settings.analysis.curve;
+    const on = this.add(
+      toggle(
+        "I–V curve",
+        () => c().enabled,
+        (v) =>
+          app.update((s) => {
+            s.analysis.curve.enabled = v;
+            s.display.xy = v;
+            if (!v) return;
+            // Both channels, centred, triggered on the drive.
+            for (const ch of s.channels) {
+              ch.enabled = true;
+              ch.offset = 0;
+            }
+            s.trigger.source = 1;
+            s.trigger.level = s.analysis.curve.drive === "calibration" ? 1 : 0;
+          }),
+      ),
+    );
+    const OHMS = [100, 220, 470, 1000, 2200, 4700, 10_000, 22_000, 47_000, 100_000];
+    const ohms = this.add(
+      select(
+        "Series resistor",
+        OHMS.map((r) => ({ value: r, label: formatSI(r, "Ω", { sig: 3, trim: true }) })),
+        () => (OHMS.includes(c().ohms) ? c().ohms : 1000),
+        (v) => app.update((s) => (s.analysis.curve.ohms = v)),
+      ),
+    );
+    const drive = this.add(
+      segmented<CurveDrive>(
+        "Drive",
+        [
+          { value: "calibration", label: "Cal out", title: "The scope's calibration output: 0–2 V square" },
+          { value: "sound", label: "Sound card", title: "A sine from the sound card's line output" },
+          { value: "external", label: "External", title: "A generator you connect" },
+        ],
+        () => c().drive,
+        (v) =>
+          app.update((s) => {
+            s.analysis.curve.drive = v;
+            s.trigger.level = v === "calibration" ? 1 : 0;
+          }),
+      ),
+    );
+    const toneHz = this.add(
+      select(
+        "Tone",
+        [50, 100, 200, 500, 1000].map((f) => ({ value: f, label: formatSI(f, "Hz", { sig: 3, trim: true }) })),
+        () => c().toneHz,
+        (v) => app.update((s) => (s.analysis.curve.toneHz = v)),
+      ),
+    );
+    const toneLevel = this.add(
+      select(
+        "Level",
+        [0.1, 0.25, 0.5, 0.75, 1].map((l) => ({ value: l, label: `${l * 100} %` })),
+        () => c().toneLevel,
+        (v) => app.update((s) => (s.analysis.curve.toneLevel = v)),
+      ),
+    );
+    let demoPart: DemoPart | "" = "";
+    const demo = this.add(
+      select<DemoPart | "">(
+        "Demo part",
+        [
+          { value: "", label: "None" },
+          { value: "resistor", label: "Resistor" },
+          { value: "diode", label: "Diode" },
+          { value: "capacitor", label: "Capacitor" },
+          { value: "open", label: "Open" },
+          { value: "short", label: "Short" },
+        ],
+        () => demoPart,
+        (v) => {
+          demoPart = v;
+          void app.run("Demo part", () => app.backend.curveDemo(v || null)).then((name) => name && v && app.toast(`Simulating a ${name}`, "info"));
+        },
+      ),
+    );
+    const readout = h("p", { class: "curve-readout", role: "status", "aria-live": "polite" });
+    const wiring = h(
+      "p",
+      { class: "ctl-note" },
+      "Drive → series resistor → CH2. CH1 on the node between the resistor and the part; the part's other leg and both probe grounds to ground. The XY view plots the part's voltage against its current.",
+    );
+    const driveNote = h("p", { class: "ctl-note" });
+    const body = group("sub-list", [ohms, drive, toneHz, toneLevel, demo], [readout, driveNote, wiring]);
+    this.controls.push(body);
+    this.dynamic.push(() => {
+      const x = c();
+      body.el.hidden = !x.enabled;
+      toneHz.el.hidden = toneLevel.el.hidden = x.drive !== "sound";
+      demo.el.hidden = app.status.source.kind !== "simulator";
+      setText(readout, x.enabled ? curveText(app.status.curve) : "");
+      setText(
+        driveNote,
+        x.drive === "calibration"
+          ? "The calibration output is a 0–2 V square: a resistor shows its line and a capacitor charges and discharges, but a diode only shows its two operating points. Use a sine for full curves."
+          : x.drive === "sound"
+            ? "A sine from the sound card's line output (about ±1 V). Turn the volume up; set the level here."
+            : "Any generator, ideally a sine of a few volts. Keep the current within the part's rating.",
+      );
+    });
+    return h("div", { class: "ctl-list" }, on.el, body.el);
+  }
+
   /** A note whose text comes from the settings; hidden when empty. */
   private note(text: () => string): HTMLElement {
     const el = h("p", { class: "ctl-note" });
@@ -895,4 +1092,49 @@ export class ControlPanel {
     });
     return el;
   }
+}
+
+/** The formula editor: checked as it is typed, sent only when it compiles. */
+function formulaField(app: App): Control {
+  const examples = ["(CH1-CH2)*10", "CH1*CH2", "abs(CH1)", "sqrt(CH1^2+CH2^2)"];
+  const input = h("input", { class: "field formula-input", type: "text", spellcheck: "false", autocomplete: "off", "aria-label": "Formula", maxlength: String(FORMULA_MAX_LEN) });
+  const msg = h("p", { class: "ctl-note formula-msg", role: "status", "aria-live": "polite" });
+  const check = () => {
+    const err = Formula.check(input.value);
+    toggleClass(input, "invalid", !!err);
+    input.setAttribute("aria-invalid", err ? "true" : "false");
+    setText(msg, err ? `${err.message} (character ${err.pos + 1})` : "CH1, CH2, t (s), + − × ÷ ^, abs sqrt sin cos exp log min max, SI suffixes like 10k.");
+    toggleClass(msg, "error", !!err);
+    return !err;
+  };
+  input.addEventListener("input", () => {
+    if (check() && input.value !== app.settings.math.formula) app.update((s) => (s.math.formula = input.value));
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") input.blur();
+  });
+  input.addEventListener("blur", () => {
+    // An unfinished formula goes back to the last one that worked.
+    if (!check()) {
+      input.value = app.settings.math.formula;
+      check();
+    }
+  });
+  const chips = h(
+    "div",
+    { class: "formula-examples" },
+    ...examples.map((x) =>
+      h("button", { class: "chip-btn", type: "button", onclick: () => ((input.value = x), check(), app.update((s) => (s.math.formula = x))) }, x),
+    ),
+  );
+  const el = h("div", { class: "formula-box" }, input, msg, chips);
+  return {
+    el,
+    update() {
+      if (document.activeElement !== input && input.value !== app.settings.math.formula) {
+        input.value = app.settings.math.formula;
+        check();
+      }
+    },
+  };
 }

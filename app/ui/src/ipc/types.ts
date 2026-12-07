@@ -51,7 +51,12 @@ export type MeasureKind =
   | "thd"
   | "snr"
   | "sinad"
-  | "enob";
+  | "enob"
+  // v3
+  | "settle"
+  | "ringfreq"
+  | "jitter"
+  | "jitterpp";
 
 export const MEASURE_KINDS: readonly MeasureKind[] = [
   "vpp",
@@ -78,6 +83,34 @@ export const MEASURE_KINDS: readonly MeasureKind[] = [
   "snr",
   "sinad",
   "enob",
+  "settle",
+  "ringfreq",
+  "jitter",
+  "jitterpp",
+];
+
+/**
+ * What the measurement table (v3) shows for each source, in order. Mirrors
+ * the engine's TABLE_KINDS.
+ */
+export const TABLE_KINDS: readonly MeasureKind[] = [
+  "vpp",
+  "vmax",
+  "vmin",
+  "vmean",
+  "vrms",
+  "vamp",
+  "vtop",
+  "vbase",
+  "freq",
+  "period",
+  "duty",
+  "pwidth",
+  "nwidth",
+  "rise",
+  "fall",
+  "overshoot",
+  "preshoot",
 ];
 
 export type MeasureUnit = "V" | "s" | "Hz" | "%" | "°" | "W" | "dB" | "bits";
@@ -136,12 +169,19 @@ export interface Status {
   source: SourceInfo;
   sampleRate: number;
   recordLength: number;
+  /** v3: changes whenever another record is shown. */
+  recordSeq: number;
   activeChannels: 1 | 2;
   hardwareGain: [number, number];
   digitalZoom: [boolean, boolean];
   clipping: [boolean, boolean];
   calibrated: boolean;
   measurements: MeasurementValue[];
+  /**
+   * v3: the measurement table, source by source in TABLE_KINDS order; with
+   * both channels in it, CH1→CH2 delay and phase follow on channel 0.
+   */
+  measureTable?: MeasurementValue[];
   history: { count: number; index: number | null };
   perf: PerfInfo;
   messages: Badge[];
@@ -150,6 +190,8 @@ export interface Status {
   eye?: { bitRate: number; ui: number } | null;
   logger?: LoggerStatus | null;
   bode?: BodeStatus | null;
+  /** v3: null unless the component tester is on. */
+  curve?: CurveStatus | null;
 }
 
 export interface LoggerStatus {
@@ -198,7 +240,8 @@ export type MathOp =
   | "integrate"
   | "differentiate"
   | "lowpass"
-  | "highpass";
+  | "highpass"
+  | "formula";
 export type Theme = "dark" | "light";
 
 /** 0 CH1, 1 CH2, 2 MATH. */
@@ -273,7 +316,8 @@ export interface ZoomSettings {
   factor: number;
 }
 
-export type DecoderKind = "uart" | "i2c" | "spi";
+/** v3 adds onewire, ws2812, nec, pwm and can. */
+export type DecoderKind = "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can" | "sigrok";
 export type DecoderFormat = "hex" | "dec" | "ascii" | "bin";
 
 export interface UartSettings {
@@ -301,6 +345,87 @@ export interface SpiSettings {
   gap: number;
 }
 
+/** One-line decoders: 1-Wire and WS2812 (v3). */
+export interface LineDecoderSettings {
+  channel: ChannelIndex;
+}
+
+export interface NecSettings {
+  channel: ChannelIndex;
+  /** Marks are low (an IR receiver module's output). */
+  activeLow: boolean;
+}
+
+export interface PwmSettings {
+  channel: ChannelIndex;
+  activeLow: boolean;
+  /** Show pulse widths in µs (hobby servos). Frontend only. */
+  servo: boolean;
+}
+
+export interface CanSettings {
+  channel: ChannelIndex;
+  /** Bits per second, 1 k–1 M. */
+  bitrate: number;
+  /** Dominant is high. */
+  invert: boolean;
+}
+
+/** A sigrok option value; the decoder's default fixes its type. */
+export type SigrokValue = number | string;
+
+/** A lane running a sigrok decoder through libsigrokdecode (v3). */
+export interface SigrokSettings {
+  /** Decoder id, e.g. "uart"; "" = none chosen. */
+  decoder: string;
+  /** Decoder channel id → scope channel; unmapped optional channels are left out. */
+  channels: Record<string, ChannelIndex>;
+  /** Option id → value; missing options keep the decoder's default. */
+  options: Record<string, SigrokValue>;
+  /** Decoder stacked on the first; "" = none. */
+  stack: string;
+  stackOptions: Record<string, SigrokValue>;
+  /** Annotation row shown in the lane (frontend only); "" = the first. */
+  row: string;
+}
+
+export interface SigrokChannelInfo {
+  id: string;
+  name: string;
+  desc: string;
+}
+
+export interface SigrokDecoderInfo {
+  id: string;
+  name: string;
+  longname: string;
+  desc: string;
+  inputs: string[];
+  outputs: string[];
+  channels: SigrokChannelInfo[];
+  optionalChannels: SigrokChannelInfo[];
+  options: { id: string; desc: string; default: SigrokValue; values: SigrokValue[] }[];
+  rows: { id: string; desc: string }[];
+}
+
+export interface SigrokStatus {
+  available: boolean;
+  version: string | null;
+  /** Why the library could not be used, with how to install it. */
+  error: string | null;
+  decoders: SigrokDecoderInfo[];
+}
+
+/** `sigrok_decode` result: one lane of the record on screen. */
+export interface SigrokDecoded {
+  /** Status.recordSeq of the decoded record. */
+  seq: number;
+  rows: { decoder: 0 | 1; id: string; desc: string }[];
+  /** Seconds from the trigger; `texts` longest first. */
+  items: { t0: number; t1: number; row: number; texts: string[]; error: boolean }[];
+  truncated: boolean;
+}
+
 export interface DecoderSettings {
   enabled: boolean;
   kind: DecoderKind;
@@ -311,13 +436,56 @@ export interface DecoderSettings {
   uart: UartSettings;
   i2c: I2cSettings;
   spi: SpiSettings;
+  onewire: LineDecoderSettings;
+  ws2812: LineDecoderSettings;
+  nec: NecSettings;
+  pwm: PwmSettings;
+  can: CanSettings;
+  sigrok: SigrokSettings;
 }
 
 export interface AnalysisSettings {
   histogram: { enabled: boolean; source: MeasureChannel; bins: number };
+  /** Timing histogram of single periods (v3). */
+  jitter: { enabled: boolean; source: MeasureChannel; bins: number };
   eye: { enabled: boolean; source: ChannelIndex; bitRate: number | null };
   mask: { enabled: boolean; source: ChannelIndex; reference: 0 | 1 | 2 | 3; toleranceX: number; toleranceY: number; stopOnFail: boolean };
+  /** Component tester (v3). */
+  curve: CurveSettings;
 }
+
+/** What drives the component tester's series resistor (v3). */
+export type CurveDrive = "calibration" | "sound" | "external";
+
+/**
+ * Component tester (v3): CH1 across the part, CH2 on the drive side of the
+ * series resistor `ohms`. XY plots CH1 against CH2 − CH1 (∝ current).
+ */
+export interface CurveSettings {
+  enabled: boolean;
+  /** 1 Ω – 10 MΩ. */
+  ohms: number;
+  drive: CurveDrive;
+  /** Sound-card drive: 20 Hz – 20 kHz. */
+  toneHz: number;
+  /** Sound-card drive: 0–1 of full scale. */
+  toneLevel: number;
+}
+
+export type CurvePart = "open" | "short" | "resistor" | "capacitor" | "diode" | "unknown";
+
+export interface CurveStatus {
+  part: CurvePart;
+  /** Ohms, farads, or the diode's forward voltage (negative = reversed). */
+  value: number | null;
+  /** Diode: amperes at that voltage. */
+  at: number | null;
+  vPp: number;
+  iPp: number;
+}
+
+/** Demo parts the simulator can put on the tester. */
+export type DemoPart = "resistor" | "diode" | "capacitor" | "open" | "short";
 
 export interface FftSettings {
   enabled: boolean;
@@ -339,6 +507,8 @@ export interface DisplaySettings {
 export interface MathSettings {
   enabled: boolean;
   op: MathOp;
+  /** Used when op is "formula" (v3), e.g. "(CH1-CH2)*10". */
+  formula: string;
   a: ChannelIndex;
   b: ChannelIndex;
   cutoffHz: number;
@@ -359,6 +529,22 @@ export interface MeasureGate {
   t1: number;
 }
 
+export type SearchKind = "edge" | "runt" | "glitch";
+
+/** Event search over the whole record (v3); hits arrive as frame section 10. */
+export interface SearchSettings {
+  enabled: boolean;
+  kind: SearchKind;
+  source: MeasureChannel;
+  edge: "rising" | "falling" | "either";
+  /** Volts: edge/glitch level, or the runt's lower threshold. */
+  level: number;
+  /** Volts: the runt's upper threshold. */
+  level2: number;
+  /** Seconds: glitches are pulses narrower than this. */
+  width: number;
+}
+
 export interface Settings {
   channels: [ChannelSettings, ChannelSettings];
   timebase: { secPerDiv: number; delay: number };
@@ -368,8 +554,11 @@ export interface Settings {
   math: MathSettings;
   measurements: MeasurementSlot[];
   measureStats: boolean;
+  /** v3: sources in the measurement table: CH1, CH2, Math. */
+  measureTable: [boolean, boolean, boolean];
   /** Where measurements look (v3): whole screen, between t0 and t1 (s from trigger), or the zoom window. */
   measureGate: MeasureGate;
+  search: SearchSettings;
   calOutputHz: number;
   theme: Theme;
   decoders: [DecoderSettings, DecoderSettings];
@@ -377,7 +566,45 @@ export interface Settings {
 }
 
 export type RunAction = "run" | "stop" | "single" | "toggle_pause";
-export type ExportFormat = "csv" | "npy" | "wav";
+/** v3 adds sigrok sessions (`sr`) and Value Change Dumps (`vcd`). */
+export type ExportFormat = "csv" | "npy" | "wav" | "sr" | "vcd";
+
+// ---- v3: remote control and event actions ----
+
+export interface RemoteConfig {
+  enabled: boolean;
+  port: number;
+}
+
+export type ActionEvent = "trigger" | "mask-fail";
+
+export interface ActionsConfig {
+  enabled: boolean;
+  on: ActionEvent;
+  save: boolean;
+  beep: boolean;
+  /** Off until the user turns it on; never reachable remotely. */
+  runCommand: boolean;
+  command: string;
+  /** Seconds, at least 0.5. */
+  minInterval: number;
+}
+
+export interface AutomationState {
+  remote: RemoteConfig;
+  actions: ActionsConfig;
+  /** "127.0.0.1:5025" while listening. */
+  listening: string | null;
+  clients: number;
+  remoteError: string | null;
+  fired: number;
+  lastError: string | null;
+}
+
+/** Pushed by the backend on the events channel. */
+export type AppEvent =
+  | { kind: "settings"; settings: Settings }
+  | { kind: "action"; event: ActionEvent; beep: boolean; saved: string | null; command: boolean; error: string | null };
 
 export interface CaptureInfo {
   path: string;
@@ -445,6 +672,9 @@ export const SectionKind = {
   Histogram: 6,
   Density: 7,
   ZoomTrace: 8,
+  // v3
+  PeriodHistogram: 9,
+  SearchHits: 10,
 } as const;
 export type SectionKindValue = (typeof SectionKind)[keyof typeof SectionKind];
 
@@ -472,10 +702,34 @@ export const Ann = {
   I2C_NACK: 16,
   SPI_DATA: 20,
   SPI_INCOMPLETE: 21,
+  OW_RESET: 30,
+  OW_PRESENCE: 31,
+  OW_DATA: 32,
+  WS_LED: 40,
+  WS_RESET: 41,
+  NEC_ADDRESS: 50,
+  NEC_COMMAND: 51,
+  NEC_REPEAT: 52,
+  NEC_ERROR: 53,
+  /** Value: duty cycle in 0.01 %. */
+  PWM_PERIOD: 60,
+  CAN_ID: 70,
+  CAN_EXT_ID: 71,
+  /** Value: DLC, bit 8 set for a remote frame. */
+  CAN_DLC: 72,
+  CAN_DATA: 73,
+  CAN_CRC: 74,
+  CAN_CRC_ERROR: 75,
+  CAN_ACK: 76,
+  CAN_NACK: 77,
+  CAN_STUFF_ERROR: 78,
 } as const;
 
 /** Codes that count as errors for `decode` triggers. */
-export const ANN_ERRORS: readonly number[] = [1, 2, 3, 16, 21];
+export const ANN_ERRORS: readonly number[] = [1, 2, 3, 16, 21, 53, 75, 77, 78];
+
+/** Codes that carry a data value (matched by `decode` triggers on a value). */
+export const ANN_DATA: readonly number[] = [0, 13, 14, 20, 32, 40, 50, 51, 70, 71, 73];
 
 export const SPECTRUM_DB = 1;
 

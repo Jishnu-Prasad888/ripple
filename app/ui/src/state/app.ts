@@ -5,10 +5,12 @@
 // whole object is sent with apply_settings, and the normalised result
 // replaces the local copy unless the user has changed something since.
 
+import { SigrokStore } from "./sigrok";
 import type { Backend } from "../ipc/backend";
 import { cloneSettings, defaultSettings, emptyStatus, withDefaults } from "../ipc/defaults";
 import { decodeFrame, type Frame } from "../ipc/frame";
-import { REF_SLOTS, type RunAction, type Settings, type Status, type Theme } from "../ipc/types";
+import { REF_SLOTS, type AppEvent, type RunAction, type Settings, type Status, type Theme } from "../ipc/types";
+import { beep } from "../util/beep";
 import { palette, applyThemeCss, type Palette } from "../render/theme";
 import { Extras } from "./extras";
 import type { ViewState } from "./view";
@@ -54,6 +56,8 @@ export class App {
   view: ViewState;
   /** Latest decoder, histogram and eye sections (kept briefly between frames). */
   readonly extras = new Extras();
+  /** sigrok decoder list and lane results (v3). */
+  readonly sigrok: SigrokStore;
   /** Mask counts at the last reset; the display shows counts since then. */
   private maskBase = { tested: 0, failed: 0 };
 
@@ -65,6 +69,7 @@ export class App {
   private sendScheduled = false;
 
   constructor(readonly backend: Backend) {
+    this.sigrok = new SigrokStore(backend, () => this.emit("view"));
     const theme = loadThemePref();
     this.settings.theme = theme;
     this.palette = palette(theme);
@@ -75,6 +80,8 @@ export class App {
       panelOpen: loadPref("panelOpen", true),
       collapsed: loadPref<Record<string, boolean>>("collapsed", {}),
       panelTab: loadPref("panelTab", "vertical"),
+      searchMarks: [],
+      searchCurrent: -1,
       refs: new Array(REF_SLOTS).fill(null),
       dragging: null,
     };
@@ -124,8 +131,24 @@ export class App {
     await this.backend.subscribe(
       (buf) => this.onFrame(buf),
       (st) => this.onStatus(st),
+      (e) => this.onEvent(e),
     );
     this.sendSoon();
+  }
+
+  /** Listeners for event actions (the automation sheet counts them). */
+  readonly actionListeners = new Set<(e: Extract<AppEvent, { kind: "action" }>) => void>();
+
+  private onEvent(e: AppEvent): void {
+    if (e.kind === "settings") {
+      // A remote client changed the scope: show it (undoable like any change).
+      this.replaceSettings(e.settings);
+      return;
+    }
+    if (e.beep) beep();
+    if (e.error) this.toast(`Event action: ${e.error}`, "error");
+    else if (e.saved) this.toast(`Saved ${e.saved.split(/[\\/]/).pop()} on ${e.event === "trigger" ? "trigger" : "mask failure"}`, "info");
+    for (const l of this.actionListeners) l(e);
   }
 
   private onFrame(buf: ArrayBuffer): void {
@@ -138,6 +161,7 @@ export class App {
     this.framesReceived++;
     this.lastFrameAt = performance.now();
     this.extras.update(this.frame, this.settings, this.lastFrameAt);
+    this.sigrok.tick(this.settings.decoders, this.status.recordSeq);
     this.emit("frame");
   }
 
@@ -146,6 +170,7 @@ export class App {
     // The engine restarted its count (settings changed): follow it.
     const m = st.mask;
     if (!m || m.tested < this.maskBase.tested) this.maskBase = { tested: 0, failed: 0 };
+    this.sigrok.tick(this.settings.decoders, st.recordSeq);
     this.emit("status");
   }
 

@@ -28,6 +28,13 @@ export interface UiHooks {
   /** Open (expand and scroll to) a control-panel section. */
   revealSection(id: string): void;
   openChanges(): void;
+  openReport(): void;
+  openAutomation(): void;
+  openJitter(): void;
+  openTrend(): void;
+  openSpectrogram(): void;
+  openSearch(): void;
+  searchStep(dir: 1 | -1): void;
 }
 
 export interface Action {
@@ -222,6 +229,12 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
       },
     },
     { id: "bode", title: "Bode plot", group: "Analysis", keys: ["B"], run: () => ui.openBode() },
+    { id: "jitter", title: "Jitter: timing histogram of single periods", group: "Analysis", keys: ["J"], run: () => ui.openJitter() },
+    { id: "trend", title: "Trend of a measurement over time", group: "Analysis", keys: ["N"], run: () => ui.openTrend() },
+    { id: "search", title: "Search: edges, runts, glitches, decoded bytes", group: "Analysis", keys: ["Ctrl+F"], run: () => ui.openSearch() },
+    { id: "search-next", title: "Next search hit", group: "Analysis", keys: ["."], run: () => ui.searchStep(1) },
+    { id: "search-prev", title: "Previous search hit", group: "Analysis", keys: [","], run: () => ui.searchStep(-1) },
+    { id: "spectrogram", title: "Spectrogram (FFT waterfall)", group: "Analysis", keys: ["W"], run: () => ui.openSpectrogram() },
     { id: "probe-comp", title: "Probe compensation helper", group: "Analysis", keys: ["P"], run: () => ui.openProbeComp() },
     { id: "cal-output", title: "Calibration output settings", group: "Analysis", keys: ["G"], run: () => ui.revealSection("calout") },
 
@@ -254,6 +267,7 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "setup-save", title: "Save setup as…", group: "Files", keys: ["Ctrl+Shift+S"], run: () => ui.openSetups(true) },
     { id: "setups", title: "Setups: load, save, delete", group: "Files", keys: ["Ctrl+Shift+O"], run: () => ui.openSetups(false) },
     { id: "logger", title: "Data logger", group: "Files", keys: ["Shift+L"], run: () => ui.openLogger() },
+    { id: "automation", title: "Remote control and actions on events…", group: "Files", run: () => ui.openAutomation() },
     { id: "logger-toggle", title: "Start / stop the data logger", group: "Files", keys: ["Shift+R"], run: () => ui.toggleLogger() },
     { id: "save", title: "Save capture…", group: "Files", keys: ["Ctrl+S"], run: () => ui.openSave() },
     { id: "open", title: "Open capture…", group: "Files", keys: ["Ctrl+O"], run: () => ui.openCapture() },
@@ -268,6 +282,9 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "export-csv", title: "Export CSV…", group: "Files", run: () => ui.exportCapture("csv") },
     { id: "export-npy", title: "Export NumPy .npy…", group: "Files", run: () => ui.exportCapture("npy") },
     { id: "export-wav", title: "Export WAV…", group: "Files", run: () => ui.exportCapture("wav") },
+    { id: "report", title: "Report (HTML, prints to PDF)…", group: "Files", run: () => ui.openReport() },
+    { id: "export-sr", title: "Export sigrok session (.sr)…", group: "Files", run: () => ui.exportCapture("sr") },
+    { id: "export-vcd", title: "Export VCD…", group: "Files", run: () => ui.exportCapture("vcd") },
 
     { id: "undo", title: "Undo the last settings change", group: "View", keys: ["Ctrl+Z"], run: () => void (app.undo() || app.toast("Nothing to undo", "info")) },
     { id: "redo", title: "Redo", group: "View", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], run: () => void (app.redo() || app.toast("Nothing to redo", "info")) },
@@ -399,6 +416,12 @@ const KEY_MAP: Record<string, string> = {
   "shift+n": "mask-reset",
   "shift+e": "ets",
   b: "bode",
+  j: "jitter",
+  n: "trend",
+  w: "spectrogram",
+  "ctrl+f": "search",
+  ".": "search-next",
+  ",": "search-prev",
   p: "probe-comp",
   g: "cal-output",
   "shift+l": "logger",

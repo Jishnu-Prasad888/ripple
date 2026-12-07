@@ -13,6 +13,10 @@ import {
   REF_SLOTS,
   SectionKind,
   SPECTRUM_DB,
+  TABLE_KINDS,
+  type ActionsConfig,
+  type AppEvent,
+  type AutomationState,
   type Badge,
   type BodePoint,
   type BodeRequest,
@@ -21,17 +25,27 @@ import {
   type CaptureInfo,
   type ChannelIndex,
   type ChannelSettings,
+  type CurveStatus,
+  type DemoPart,
   type ExportFormat,
   type MeasureChannel,
+  type MeasureKind,
   type MeasurementValue,
+  type RemoteConfig,
   type RunAction,
   type RunState,
   type Settings,
   type SetupInfo,
+  type SigrokDecoded,
+  type SigrokStatus,
   type Status,
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
-import { Fft, measure, toneMetrics, type ToneMetrics } from "./dsp";
+import { solveCurve, type MockDrive } from "./curve";
+import { decoderName } from "../../state/describe";
+import { Formula, mathUses } from "../../state/formula";
+import { Fft, measure, periods, toneMetrics, type ToneMetrics } from "./dsp";
+import { search, type Query } from "./search";
 import { EYE_BIT_RATE, SignalModel } from "./signals";
 
 interface Rec {
@@ -41,6 +55,8 @@ interface Rec {
   rate: number;
   triggered: boolean;
   channels: [ChannelSettings, ChannelSettings];
+  /** Status.recordSeq while this record is shown. */
+  seq?: number;
 }
 
 interface BodeState {
@@ -58,6 +74,8 @@ interface StoredCapture {
 
 const FFT_N = 4096;
 const MEAS_N = 4096;
+/** Points the mock searches across the whole record. */
+const SEARCH_N = 50_000;
 const SAMPLES_PER_COLUMN = 16;
 const HISTORY_MAX = 64;
 
@@ -118,6 +136,8 @@ export function normaliseSettings(input: Settings): Settings {
   s.math.cutoffHz = Math.max(1, s.math.cutoffHz);
   s.math.voltsPerDiv = Math.max(1e-3, s.math.voltsPerDiv);
   s.measurements = s.measurements.slice(0, 8);
+  const mt = (s as { measureTable?: boolean[] }).measureTable;
+  s.measureTable = [!!mt?.[0], !!mt?.[1], !!mt?.[2]];
   s.calOutputHz = Math.round(Math.min(100000, Math.max(32, s.calOutputHz)));
   // v2
   a.etsFactor = Math.round(Math.min(64, Math.max(2, a.etsFactor || 10)));
@@ -156,9 +176,23 @@ export class MockBackend implements Backend {
   private writer = new FrameWriter(256 * 1024);
   private onFrame: ((b: ArrayBuffer) => void) | null = null;
   private onStatus: ((s: Status) => void) | null = null;
+  private onEvent: ((e: AppEvent) => void) | null = null;
+  private automation: AutomationState = {
+    remote: { enabled: false, port: 5025 },
+    actions: { enabled: false, on: "trigger", save: true, beep: false, runCommand: false, command: "", minInterval: 2 },
+    listening: null,
+    clients: 0,
+    remoteError: null,
+    fired: 0,
+    lastError: null,
+  };
+  private actionAt = -Infinity;
+  private demoPart: DemoPart | null = null;
+  private curvePp = { v: 0, i: 0 };
 
   private state: RunState = "running";
   private rec: Rec | null = null;
+  private recSeq = 0;
   private seq = 0;
   private nextFrameAt = 0;
   private history: Rec[] = [];
@@ -211,6 +245,7 @@ export class MockBackend implements Backend {
   private toneCache = new Map<number, ToneMetrics | null>();
   private memSetups = new Map<string, { settings: Settings; modified: string }>();
 
+  private tableValues: MeasurementValue[] = [];
   private measValues: MeasurementValue[] = [];
   private stats: { n: number; mean: number; m2: number; min: number; max: number }[] = [];
   private statsKey = "";
@@ -222,9 +257,10 @@ export class MockBackend implements Backend {
     return 1000 + performance.now() / 1000;
   }
 
-  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void): Promise<void> {
+  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void, onEvent?: (e: AppEvent) => void): Promise<void> {
     this.onFrame = onFrame;
     this.onStatus = onStatus;
+    this.onEvent = onEvent ?? null;
     this.schedule();
   }
 
@@ -319,6 +355,8 @@ export class MockBackend implements Backend {
     // Real acquisitions cannot outpace their own record length.
     this.nextFrameAt = now + Math.max(1 / 60, roll ? 1 / 30 : dur * 1.05);
     if (!rec) return;
+    rec.seq = ++this.recSeq;
+    if (rec.triggered) this.triggerAction(now);
     this.rec = rec;
     this.history.push(rec);
     if (this.history.length > HISTORY_MAX) this.history.shift();
@@ -431,7 +469,7 @@ export class MockBackend implements Backend {
     const mask = s.analysis.mask;
     for (const ch of [0, 1] as const) {
       const cs = rec.channels[ch];
-      const used = s.channels[ch].enabled || (needMath && (s.math.a === ch || s.math.b === ch)) || (mask.enabled && mask.source === ch);
+      const used = s.channels[ch].enabled || (needMath && mathUses(s.math, ch)) || (mask.enabled && mask.source === ch);
       if (!used) continue;
       const { range } = pickGain(cs.voltsPerDiv, cs.probe);
       const mn = this.mins[ch] as Float32Array;
@@ -450,17 +488,17 @@ export class MockBackend implements Backend {
         }
         w.section(SectionKind.Samples, ch, 0, [this.samples.subarray(0, n)]);
       }
-      if (zoom && (s.channels[ch].enabled || (s.math.enabled && (s.math.a === ch || s.math.b === ch)))) {
+      if (zoom && (s.channels[ch].enabled || (s.math.enabled && mathUses(s.math, ch)))) {
         this.renderColumns(rec, ch, zStart, zStep, cols, this.zMins[ch] as Float32Array, this.zMaxs[ch] as Float32Array);
         if (s.channels[ch].enabled) w.section(SectionKind.ZoomTrace, ch, 0, [[zStart, zStep], this.zMins[ch] as Float32Array, this.zMaxs[ch] as Float32Array]);
       }
     }
 
     if (needMath) {
-      this.computeMath(cols, tStep, this.mins, this.maxs, this.mathV);
+      this.computeMath(cols, left, tStep, this.mins, this.maxs, this.mathV);
       if (s.math.enabled) w.section(SectionKind.Trace, Chan.MATH, 0, [this.mathV, this.mathV]);
       if (zoom && s.math.enabled) {
-        this.computeMath(cols, zStep, this.zMins, this.zMaxs, this.zMath);
+        this.computeMath(cols, zStart, zStep, this.zMins, this.zMaxs, this.zMath);
         w.section(SectionKind.ZoomTrace, Chan.MATH, 0, [[zStart, zStep], this.zMath, this.zMath]);
       }
     }
@@ -473,13 +511,18 @@ export class MockBackend implements Backend {
 
     this.fillMeasurementBuffers(rec, left, span);
 
-    if (s.display.xy) {
+    const curve = s.analysis.curve.enabled;
+    if (curve) this.curveRanges();
+    if (s.display.xy || curve) {
       const n = Math.min(this.measN, this.xy.length / 2);
       const stride = this.measN / n;
       for (let i = 0; i < n; i++) {
         const k = Math.floor(i * stride);
-        this.xy[2 * i] = this.meas[0][k] as number;
-        this.xy[2 * i + 1] = this.meas[1][k] as number;
+        const a = this.meas[0][k] as number;
+        const b = this.meas[1][k] as number;
+        this.xy[2 * i] = a;
+        // The component tester plots the series resistor's volts.
+        this.xy[2 * i + 1] = curve ? b - a : b;
       }
       w.section(SectionKind.Xy, 0, 0, [this.xy.subarray(0, 2 * n)]);
     }
@@ -526,6 +569,28 @@ export class MockBackend implements Backend {
       else histogram(this.meas[src], this.measN, v0, dv, this.hist);
       w.section(SectionKind.Histogram, src, 0, [[v0, dv], this.hist]);
     }
+
+    if (a.jitter.enabled) {
+      const src = a.jitter.source;
+      const ps = src === 2 ? periods(this.mathV, cols, (10 * s.timebase.secPerDiv) / cols) : periods(this.meas[src], this.measN, this.measDt);
+      if (ps.length >= 2) {
+        const n = ps.length;
+        const mean = ps.reduce((x, y) => x + y, 0) / n;
+        const rms = Math.sqrt(ps.reduce((x, p) => x + (p - mean) ** 2, 0) / n);
+        const half = Math.max(4 * rms, ((Math.max(...ps) - Math.min(...ps)) / 2) * 1.05, 0.01 * mean);
+        const bins = Math.max(16, Math.min(1024, a.jitter.bins));
+        const p0 = mean - half;
+        const dp = (2 * half) / bins;
+        const counts = new Float32Array(bins);
+        for (const p of ps) {
+          const k = Math.floor((p - p0) / dp);
+          if (k >= 0 && k < bins) counts[k] = (counts[k] as number) + 1;
+        }
+        w.section(SectionKind.PeriodHistogram, src, 0, [[p0, dp, mean, rms], counts]);
+      }
+    }
+
+    if (s.search.enabled) this.writeSearch(w, rec);
 
     if (a.eye.enabled) {
       const src = a.eye.source;
@@ -576,8 +641,65 @@ export class MockBackend implements Backend {
     }
   }
 
-  private computeMath(cols: number, dt: number, mins: Float32Array[], maxs: Float32Array[], out: Float32Array): void {
+  private searchBuf = new Float32Array(0);
+
+  /** Search the whole record (sampled at most SEARCH_N points) and send section 10. */
+  private writeSearch(w: FrameWriter, rec: Rec): void {
+    const q = this.settings.search;
+    const src = q.source;
+    if (src === 2) return; // the mock's math channel covers the screen only
+    const cs = rec.channels[src];
+    const { range } = pickGain(cs.voltsPerDiv, cs.probe);
+    const kA = Math.ceil((rec.tTrig + rec.tBegin) * rec.rate);
+    const kB = Math.floor((rec.tTrig + rec.tEnd) * rec.rate);
+    const count = Math.max(0, kB - kA + 1);
+    const n = Math.min(SEARCH_N, count);
+    if (n < 2) return;
+    const step = (count - 1) / (n - 1);
+    if (this.searchBuf.length < n) this.searchBuf = new Float32Array(n);
+    for (let i = 0; i < n; i++) this.searchBuf[i] = this.model.sample(src, kA + Math.round(i * step), rec.rate, cs, range);
+    const dt = step / rec.rate;
+    const hyst = 0.1 * cs.voltsPerDiv;
+    const query: Query =
+      q.kind === "edge"
+        ? { kind: "edge", level: q.level, hyst, rising: q.edge !== "falling", falling: q.edge !== "rising" }
+        : q.kind === "runt"
+          ? { kind: "runt", lo: q.level, hi: q.level2 }
+          : { kind: "glitch", level: q.level, hyst, width: q.width / dt };
+    const { hits, more } = search(this.searchBuf, n, query, 2000);
+    const out = new Float32Array(hits.length * 3);
+    const t0 = kA / rec.rate - rec.tTrig;
+    hits.forEach((h, i) => out.set([t0 + h.at * dt, h.width * dt, h.rising ? 1 : 0], i * 3));
+    w.section(SectionKind.SearchHits, src, more ? 1 : 0, [out]);
+  }
+
+  private formula: { src: string; f: Formula | null } | null = null;
+  private colA = new Float32Array(0);
+  private colB = new Float32Array(0);
+
+  private computeMath(cols: number, t0: number, dt: number, mins: Float32Array[], maxs: Float32Array[], out: Float32Array): void {
     const m = this.settings.math;
+    if (m.op === "formula") {
+      if (this.formula?.src !== m.formula) {
+        let f: Formula | null = null;
+        try {
+          f = Formula.parse(m.formula);
+        } catch {
+          f = null;
+        }
+        this.formula = { src: m.formula, f };
+      }
+      const f = this.formula.f;
+      if (!f) return void out.fill(NaN, 0, cols);
+      if (this.colA.length < cols) (this.colA = new Float32Array(cols)), (this.colB = new Float32Array(cols));
+      for (const [ch, col] of [[0, this.colA], [1, this.colB]] as const) {
+        const lo = mins[ch] as Float32Array;
+        const hi = maxs[ch] as Float32Array;
+        for (let i = 0; i < cols; i++) col[i] = ((lo[i] as number) + (hi[i] as number)) / 2;
+      }
+      f.eval([this.colA.subarray(0, cols), this.colB.subarray(0, cols)], t0, dt, out, cols);
+      return;
+    }
     const A = mins[m.a] as Float32Array;
     const Amx = maxs[m.a] as Float32Array;
     const B = mins[m.b] as Float32Array;
@@ -686,9 +808,31 @@ export class MockBackend implements Backend {
     return m;
   }
 
+  /** The measurement table, as the engine fills Status.measureTable. */
+  private computeTable(cols: number, colDt: number): void {
+    const s = this.settings;
+    const on = s.measureTable;
+    const out: MeasurementValue[] = [];
+    const push = (kind: MeasureKind, channel: MeasureChannel, v: number | null) =>
+      out.push({ kind, channel, value: v !== null && Number.isFinite(v) ? v : null, unit: MEASURE_INFO[kind].unit, stats: null });
+    for (const ch of [0, 1, 2] as const) {
+      if (!on[ch]) continue;
+      for (const kind of TABLE_KINDS) {
+        if (ch === 2) push(kind, ch, s.math.enabled ? measure(kind, this.mathV, cols, colDt) : null);
+        else push(kind, ch, s.channels[ch].enabled ? measure(kind, this.meas[ch], this.measN, this.measDt) : null);
+      }
+    }
+    if (on[0] && on[1]) {
+      const both = s.channels[0].enabled && s.channels[1].enabled;
+      for (const kind of ["delay", "phase"] as const) push(kind, 0, both ? measure(kind, this.meas[0], this.measN, this.measDt, this.meas[1]) : null);
+    }
+    this.tableValues = out;
+  }
+
   private computeMeasurements(cols: number, colDt: number, rec: Rec): void {
     this.toneCache.clear();
     const s = this.settings;
+    this.computeTable(cols, colDt);
     const key = JSON.stringify([s.measurements, s.channels, s.timebase, s.trigger, s.math]);
     if (key !== this.statsKey) {
       this.statsKey = key;
@@ -763,12 +907,14 @@ export class MockBackend implements Backend {
           : { kind: "simulator", name: "Demo signal", serial: "SIM-0001", firmware: "mock", connected: true, file: null },
       sampleRate: rate,
       recordLength: this.rec ? Math.round((this.rec.tEnd - this.rec.tBegin) * this.rec.rate) : 0,
+      recordSeq: this.rec?.seq ?? 0,
       activeChannels: s.channels[1].enabled ? 2 : 1,
       hardwareGain: [g[0].gain, g[1].gain],
       digitalZoom: zoom,
       clipping,
       calibrated: this.calibrated,
       measurements: this.measValues,
+      measureTable: this.tableValues,
       history: { count: this.history.length, index: this.historyIndex },
       perf: {
         bufferFill: this.live ? 0.02 + 0.03 * Math.abs(Math.sin(now * 0.7)) : 0,
@@ -780,6 +926,7 @@ export class MockBackend implements Backend {
       messages,
       mask: this.maskActive ? { ...this.maskCount } : null,
       eye: this.eyeStatus,
+      curve: s.analysis.curve.enabled ? this.curveStatus(s.analysis.curve.ohms) : null,
       logger: lg ? { path: lg.path, bytes: lg.bytes, samples: lg.samples, seconds: lg.seconds } : null,
       bode: this.bode ? { running: this.bode.running, progress: this.bode.progress, points: [...this.bode.points], error: this.bode.error } : null,
     };
@@ -807,7 +954,7 @@ export class MockBackend implements Backend {
       if (errs[lane] > 0 && s.decoders[lane].enabled) {
         const d = s.decoders[lane];
         const n = errs[lane];
-        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${d.kind === "i2c" ? "I²C" : d.kind.toUpperCase()}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
+        messages.push({ level: "warn", code: "decode-error", text: `Lane ${lane + 1} ${decoderName(d)}: ${n} decode error${n === 1 ? "" : "s"} in this record` });
       }
     }
     const lg = this.logger;
@@ -846,6 +993,8 @@ export class MockBackend implements Backend {
   async applySettings(settings: Settings): Promise<Settings> {
     this.settings = normaliseSettings(settings);
     this.model.configure(this.settings);
+    // A demo part follows the tester's drive and resistor.
+    if (this.demoPart) this.model.curve = solveCurve(this.demoDrive(), this.settings.analysis.curve.ohms, this.demoPart);
     const mk = JSON.stringify([this.settings.analysis.mask, this.settings.channels, this.settings.timebase]);
     if (mk !== this.maskKey) {
       // The engine restarts the count when the test changes.
@@ -974,6 +1123,7 @@ export class MockBackend implements Backend {
   async exportCapture(path: string, format: ExportFormat): Promise<void> {
     const rec = this.rec;
     if (!rec) throw new Error("nothing to export yet");
+    if (format === "sr") throw new Error("sigrok .sr export needs the desktop app");
     const n = Math.min(100_000, Math.round((rec.tEnd - rec.tBegin) * rec.rate));
     const k0 = Math.ceil((rec.tTrig + rec.tBegin) * rec.rate);
     const ch = [0, 1].map((c) => {
@@ -996,6 +1146,22 @@ export class MockBackend implements Backend {
       pre.set([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, h.length & 0xff, h.length >> 8]);
       for (let i = 0; i < h.length; i++) pre[10 + i] = h.charCodeAt(i);
       blob = new Blob([pre, ch[0], ch[1]], { type: "application/octet-stream" });
+    } else if (format === "vcd") {
+      // Analog channels only, 1 ps timescale, changes only.
+      const out = ["$version Ripple demo $end", "$timescale 1ps $end", "$scope module ripple $end", "$var real 64 ! CH1 $end", '$var real 64 " CH2 $end', "$upscope $end", "$enddefinitions $end"];
+      const last = [NaN, NaN];
+      for (let i = 0; i < n; i++) {
+        const lines: string[] = [];
+        for (const c of [0, 1] as const) {
+          const v = Math.round(ch[c][i]! * 1000) / 1000;
+          if (v !== last[c]) {
+            last[c] = v;
+            lines.push(`r${v} ${c === 0 ? "!" : '"'}`);
+          }
+        }
+        if (lines.length) out.push(`#${Math.round((i / rec.rate) * 1e12)}`, ...lines);
+      }
+      blob = new Blob([out.join("\n") + "\n"], { type: "text/plain" });
     } else {
       const data = new Int16Array(n * 2);
       for (let i = 0; i < n; i++) {
@@ -1145,6 +1311,80 @@ export class MockBackend implements Backend {
 
   // ---- v2 commands ----
 
+  /** Peak-to-peak volts across the part and across the resistor, on screen. */
+  private curveRanges(): void {
+    let vLo = Infinity;
+    let vHi = -Infinity;
+    let rLo = Infinity;
+    let rHi = -Infinity;
+    for (let k = 0; k < this.measN; k++) {
+      const a = this.meas[0][k] as number;
+      const r = (this.meas[1][k] as number) - a;
+      vLo = Math.min(vLo, a);
+      vHi = Math.max(vHi, a);
+      rLo = Math.min(rLo, r);
+      rHi = Math.max(rHi, r);
+    }
+    this.curvePp = { v: this.measN ? vHi - vLo : 0, i: this.measN ? rHi - rLo : 0 };
+  }
+
+  /** The demo reports the part it placed; with the default signals it cannot tell. */
+  private curveStatus(ohms: number): CurveStatus {
+    const known = this.demoPart && this.model.curve ? this.model.curve.status : { part: "unknown" as const, value: null, at: null };
+    return { ...known, vPp: this.curvePp.v, iPp: this.curvePp.i / Math.max(1, ohms) };
+  }
+
+  private demoDrive(): MockDrive {
+    const s = this.settings;
+    const c = s.analysis.curve;
+    return c.drive === "calibration" ? { kind: "square", hz: s.calOutputHz } : { kind: "sine", hz: c.toneHz, peak: 2 };
+  }
+
+  async curveTone(): Promise<void> {
+    // The demo has no sound card to drive; its demo parts play a sine instead.
+  }
+
+  async curveDemo(part: DemoPart | null): Promise<string> {
+    this.demoPart = part;
+    if (!part) {
+      this.model.curve = null;
+      return "demo signals";
+    }
+    this.model.curve = solveCurve(this.demoDrive(), this.settings.analysis.curve.ohms, part);
+    return this.model.curve.name;
+  }
+
+  /** The demo runs trigger actions, but only beeps: nothing is saved or run. */
+  private triggerAction(now: number): void {
+    const a = this.automation.actions;
+    if (!a.enabled || a.on !== "trigger" || now - this.actionAt < a.minInterval) return;
+    this.actionAt = now;
+    this.automation.fired++;
+    this.onEvent?.({ kind: "action", event: "trigger", beep: a.beep, saved: null, command: false, error: null });
+  }
+
+  async getAutomation(): Promise<AutomationState> {
+    return structuredClone(this.automation);
+  }
+
+  async setRemote(remote: RemoteConfig): Promise<AutomationState> {
+    this.automation.remote = { ...remote };
+    this.automation.remoteError = remote.enabled ? "Remote control needs the desktop app; the browser demo cannot listen on a port." : null;
+    return this.getAutomation();
+  }
+
+  async setActions(actions: ActionsConfig): Promise<AutomationState> {
+    this.automation.actions = { ...actions, minInterval: Math.max(0.5, Number.isFinite(actions.minInterval) ? actions.minInterval : 2), command: actions.command.trim() };
+    this.automation.lastError = null;
+    return this.getAutomation();
+  }
+
+  async saveReport(html: string, path: string | null): Promise<string> {
+    const name = path?.split(/[\\/]/).pop() ?? `ripple_report_${stamp()}.html`;
+    downloadBlob(new Blob([html], { type: "text/html" }), name);
+    return path ?? `Downloads/${name}`;
+  }
+
   async saveSvg(svg: string, path: string | null): Promise<string> {
     const name = path?.split(/[\\/]/).pop() ?? `ripple_${stamp()}.svg`;
     downloadBlob(new Blob([svg], { type: "image/svg+xml" }), name);
@@ -1266,6 +1506,19 @@ export class MockBackend implements Backend {
       this.statusDirty = true;
       if (i >= n) finish(null);
     }, 90);
+  }
+
+  async sigrokStatus(): Promise<SigrokStatus> {
+    return {
+      available: false,
+      version: null,
+      error: "Demo mode runs in the browser, so sigrok decoders are not available here. In the desktop app they need libsigrokdecode: sudo apt install libsigrokdecode4",
+      decoders: [],
+    };
+  }
+
+  async sigrokDecode(): Promise<SigrokDecoded> {
+    throw new Error("sigrok decoders are not available in demo mode");
   }
 
   async bodeStop(): Promise<void> {

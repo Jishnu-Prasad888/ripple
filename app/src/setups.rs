@@ -139,6 +139,29 @@ mod tests {
     }
 
     #[test]
+    fn sigrok_lane_survives_toml() {
+        use ripple_engine::settings::SigrokValue;
+        let mut s = Settings::default();
+        let d = &mut s.decoders[0];
+        d.kind = DecoderKind::Sigrok;
+        d.sigrok.decoder = "uart".into();
+        d.sigrok.channels.insert("rx".into(), 1);
+        d.sigrok
+            .options
+            .insert("baudrate".into(), SigrokValue::Int(9600));
+        d.sigrok
+            .options
+            .insert("parity".into(), SigrokValue::Str("even".into()));
+        d.sigrok
+            .options
+            .insert("sample_point".into(), SigrokValue::Float(62.5));
+        d.sigrok.stack = "midi".into();
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.decoders[0], s.decoders[0], "{text}");
+    }
+
+    #[test]
     fn save_list_load_delete() {
         let dir = temp_dir("roundtrip");
         let mut s = Settings::default();

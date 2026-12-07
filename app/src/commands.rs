@@ -1,5 +1,6 @@
 //! Tauri commands: the frontend's API, specified in `docs/IPC.md`.
 
+use crate::automation::{ActionsConfig, AppEvent, AutomationState, RemoteConfig};
 use crate::setups::{self, SetupInfo};
 use crate::state::{self, AppState, Channels, SourceMode, lock};
 use crate::{audio, paths};
@@ -17,8 +18,17 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 #[tauri::command]
-pub fn subscribe(state: State<'_, AppState>, frames: Channel<Response>, status: Channel<Status>) {
-    *lock(&state.channels) = Some(Channels { frames, status });
+pub fn subscribe(
+    state: State<'_, AppState>,
+    frames: Channel<Response>,
+    status: Channel<Status>,
+    events: Channel<AppEvent>,
+) {
+    *lock(&state.channels) = Some(Channels {
+        frames,
+        status,
+        events,
+    });
 }
 
 #[tauri::command]
@@ -167,6 +177,10 @@ pub enum ExportFormat {
     Csv,
     Npy,
     Wav,
+    /// sigrok session (v3).
+    Sr,
+    /// Value Change Dump (v3).
+    Vcd,
 }
 
 #[tauri::command]
@@ -184,6 +198,8 @@ pub fn export_capture(
         ExportFormat::Csv => ripple_file::export_csv(&path, &cap),
         ExportFormat::Npy => ripple_file::export_npy(&path, &cap),
         ExportFormat::Wav => ripple_file::export_wav(&path, &cap),
+        ExportFormat::Sr => ripple_file::export_sr(&path, &cap),
+        ExportFormat::Vcd => ripple_file::export_vcd(&path, &cap),
     }
     .map_err(err)
 }
@@ -368,6 +384,24 @@ pub fn save_svg(svg: String, path: Option<String>) -> CmdResult<String> {
     Ok(path.display().to_string())
 }
 
+/// Write an HTML report (v3); `None` = `~/Documents/Ripple` next to the captures.
+#[tauri::command]
+pub fn save_report(html: String, path: Option<String>) -> CmdResult<String> {
+    if !html.trim_start().starts_with("<!DOCTYPE html>") {
+        return Err("not an HTML document".into());
+    }
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let dir = paths::captures_dir();
+            std::fs::create_dir_all(&dir).map_err(err)?;
+            dir.join(format!("ripple_report_{}.html", paths::stamp()))
+        }
+    };
+    std::fs::write(&path, html).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
 #[tauri::command]
 pub fn list_setups() -> Vec<SetupInfo> {
     setups::list(&paths::setups_dir())
@@ -457,4 +491,129 @@ pub async fn bode_start(
 #[tauri::command]
 pub fn bode_stop(state: State<'_, AppState>) -> CmdResult<()> {
     state.engine.bode_stop().map_err(err)
+}
+
+/// libsigrokdecode's state and decoder list; loads it on first call.
+#[tauri::command]
+pub async fn sigrok_status() -> CmdResult<ripple_engine::sigrok::SigrokStatus> {
+    tauri::async_runtime::spawn_blocking(ripple_engine::sigrok::status)
+        .await
+        .map_err(err)
+}
+
+/// Run lane `lane`'s sigrok decoder over the record on screen.
+#[tauri::command]
+pub async fn sigrok_decode(
+    state: State<'_, AppState>,
+    lane: usize,
+) -> CmdResult<ripple_engine::sigrok::LaneDecoded> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snap = engine
+            .snapshot()
+            .map_err(err)?
+            .ok_or_else(|| "nothing to decode yet".to_string())?;
+        ripple_engine::sigrok::decode_lane(&snap, lane)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub fn get_automation(state: State<'_, AppState>) -> AutomationState {
+    state.automation.state()
+}
+
+/// Turn the remote-control server on or off (v3).
+#[tauri::command]
+pub fn set_remote(state: State<'_, AppState>, remote: RemoteConfig) -> CmdResult<AutomationState> {
+    state.automation.set_remote(remote)
+}
+
+/// Event actions (v3). Only the UI can change these.
+#[tauri::command]
+pub fn set_actions(
+    state: State<'_, AppState>,
+    actions: ActionsConfig,
+) -> CmdResult<AutomationState> {
+    state.automation.set_actions(actions)
+}
+
+/// Start, retune or stop the component tester's sound-card sine (v3).
+#[tauri::command]
+pub async fn curve_tone(
+    state: State<'_, AppState>,
+    on: bool,
+    freq: f64,
+    level: f32,
+    device: Option<String>,
+) -> CmdResult<()> {
+    use ripple_engine::ToneOutput as _;
+    let slot = state.tone.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut tone = lock(&slot);
+        if !on {
+            // Dropping the output closes its stream.
+            *tone = None;
+            return Ok(());
+        }
+        if tone.is_none() {
+            *tone = Some(audio::SoundCardTone::open(device.as_deref())?);
+        }
+        let t = tone.as_mut().ok_or("no sound card")?;
+        t.play(freq, level.clamp(0.0, 1.0))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Put a part on the simulator's component tester (v3): "resistor",
+/// "diode", "capacitor", "open" or "short", driven like the tester's
+/// settings say; null puts the demo signals back. Demo source only.
+#[tauri::command]
+pub fn curve_demo(state: State<'_, AppState>, part: Option<String>) -> CmdResult<String> {
+    use ripple_engine::settings::CurveDrive;
+    use ripple_sim::curve::{Component, Drive, curve_tracer};
+    if !matches!(
+        *lock(&state.source),
+        SourceMode::Demo | SourceMode::DemoFallback
+    ) {
+        return Err("demo parts need the demo source".into());
+    }
+    let Some(part) = part else {
+        return state::switch_to(
+            &state.engine,
+            state::open_demo(),
+            &state.serial,
+            &state.source,
+            SourceMode::Demo,
+        )
+        .map(|()| "demo signals".to_string());
+    };
+    let handle = state::demo_handle().ok_or("no simulator")?;
+    let s = state.settings();
+    let c = s.analysis.curve;
+    let drive = match c.drive {
+        CurveDrive::Calibration => Drive::Calibration {
+            hz: s.cal_output_hz,
+        },
+        CurveDrive::Sound | CurveDrive::External => Drive::Sine {
+            hz: c.tone_hz,
+            peak: 2.0,
+        },
+    };
+    let square = matches!(drive, Drive::Calibration { .. });
+    let (component, name) = match part.as_str() {
+        "resistor" => (Component::Resistor { ohms: 2200.0 }, "2.2 kΩ resistor"),
+        "diode" => (Component::SILICON_DIODE, "silicon diode"),
+        "capacitor" if square => (Component::Capacitor { farads: 100e-9 }, "100 nF capacitor"),
+        "capacitor" => (Component::Capacitor { farads: 1e-6 }, "1 µF capacitor"),
+        "open" => (Component::Open, "nothing (open)"),
+        "short" => (Component::Short, "a short"),
+        other => return Err(format!("unknown part {other:?}")),
+    };
+    if !handle.set_signals(curve_tracer(drive, c.ohms, component)) {
+        return Err("the simulator has stopped".into());
+    }
+    Ok(name.to_string())
 }

@@ -4,12 +4,13 @@
 use crate::capture::{TriggerShape, TriggerSpec};
 use crate::decoding::{self, DecoderSpec};
 use crate::settings::{
-    EdgeSel, LogicLevel, MathOp, Polarity as PolSel, PulseCondition, Settings, TimeCondition,
-    TriggerReject, TriggerType,
+    EdgeSel, LogicLevel, MathOp, MathSettings, Polarity as PolSel, PulseCondition, Settings,
+    TimeCondition, TriggerReject, TriggerType,
 };
 use ripple_core::calibration::{Calibration, VoltLut};
 use ripple_core::hw::DeviceConfig;
 use ripple_core::trigger::{Edge, Polarity, Reject, SlopeCondition, WidthCondition};
+use ripple_dsp::formula::Formula;
 use std::sync::Arc;
 
 /// Volts ↔ raw code mapping of the trigger source.
@@ -48,8 +49,14 @@ pub fn lut(settings: &Settings, cfg: &DeviceConfig, cal: &Calibration, ch: usize
 /// Math operations the trigger can evaluate per sample pair. The others
 /// (integrate, differentiate, filters) need history, so a MATH trigger with
 /// them falls back to math input `a`.
-fn pointwise(op: MathOp) -> bool {
-    matches!(op, MathOp::Add | MathOp::Sub | MathOp::Mul | MathOp::Div)
+/// The math channel is a function of the two channel values alone, so a
+/// 256 × 256 table can stand in for it.
+fn pointwise(m: &MathSettings) -> bool {
+    match m.op {
+        MathOp::Add | MathOp::Sub | MathOp::Mul | MathOp::Div => true,
+        MathOp::Formula => Formula::parse(&m.formula).is_ok_and(|f| !f.uses_time()),
+        _ => false,
+    }
 }
 
 /// `table[a << 8 | b]`: the math channel's code for raw CH1 = a, CH2 = b.
@@ -60,6 +67,23 @@ fn math_table(settings: &Settings, luts: &[VoltLut; 2], step: f32) -> Arc<[u8]> 
         if settings.channels[ch].invert { -v } else { v }
     };
     let mut t = vec![0u8; 65_536];
+    if m.op == MathOp::Formula {
+        if let Ok(f) = Formula::parse(&m.formula) {
+            let mut va = vec![0f32; 65_536];
+            let mut vb = vec![0f32; 65_536];
+            for i in 0..65_536usize {
+                va[i] = volts(0, (i >> 8) as u8);
+                vb[i] = volts(1, (i & 0xff) as u8);
+            }
+            let mut out = vec![0f32; 65_536];
+            f.eval([&va, &vb], 0.0, 0.0, &mut Vec::new(), &mut out);
+            for (c, v) in t.iter_mut().zip(&out) {
+                let v = if v.is_finite() { *v } else { 0.0 };
+                *c = (128.0 + v / step).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        return t.into();
+    }
     for a in 0..=255u8 {
         for b in 0..=255u8 {
             let raw = [a, b];
@@ -99,7 +123,7 @@ pub fn spec(
     };
 
     // Source and its scale.
-    let math_ok = t.source == 2 && settings.math.enabled && pointwise(settings.math.op);
+    let math_ok = t.source == 2 && settings.math.enabled && pointwise(&settings.math);
     let (source, scale, invert, math) = if math_ok {
         let step = (settings.math.volts_per_div as f32 * 8.0 / 250.0).max(1e-9);
         let table = math_table(settings, &luts, step);
@@ -268,6 +292,31 @@ mod tests {
         };
         assert_eq!(polarity, Polarity::Negative);
         assert!(low < 128.0 && high < 128.0 && low < high);
+    }
+
+    #[test]
+    fn math_table_follows_a_formula() {
+        let mut s = Settings::default();
+        s.math.enabled = true;
+        s.math.op = MathOp::Formula;
+        s.math.formula = "(CH1-CH2)*2".into();
+        s.math.volts_per_div = 1.0;
+        s.trigger.source = 2;
+        let c = cfg();
+        let sp = spec(&s, &c, &Calibration::default(), [&[], &[]]);
+        let t = sp.math_table.unwrap();
+        let l = lut(&s, &c, &Calibration::default(), 0);
+        let (a, b) = (l.raw_for(1.0).round() as u8, l.raw_for(0.5).round() as u8);
+        let v = (f32::from(t[(usize::from(a) << 8) | usize::from(b)]) - 128.0) * (8.0 / 250.0);
+        let want = (l.volts(a) - l.volts(b)) * 2.0;
+        assert!((v - want).abs() <= 8.0 / 250.0, "{v} vs {want}");
+        // A formula of time cannot be tabulated: CH-A stands in.
+        s.math.formula = "CH1*t".into();
+        assert!(
+            spec(&s, &c, &Calibration::default(), [&[], &[]])
+                .math_table
+                .is_none()
+        );
     }
 
     #[test]

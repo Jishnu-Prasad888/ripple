@@ -264,17 +264,17 @@ Build in this order. **Do not start a milestone until the previous one meets its
 
 ### M16 — Reports and interchange
 
-- [ ] One-click report (HTML, printable to PDF) with screenshot, settings, measurements and notes
-- [ ] Export to sigrok `.sr` and VCD
+- [x] One-click report (HTML, printable to PDF) with screenshot, settings, measurements and notes
+- [x] Export to sigrok `.sr` and VCD
 
 ### M17 — Remote control and automation
 
-- [ ] SCPI-style commands over a local TCP socket, with a small Python module
-- [ ] Actions on events: save, beep or run a command on trigger or mask failure
+- [x] SCPI-style commands over a local TCP socket, with a small Python module
+- [x] Actions on events: save, beep or run a command on trigger or mask failure
 
 ### M18 — Component tester
 
-- [ ] I–V curve tracer driven by the calibration output, shown in XY
+- [x] I–V curve tracer driven by the calibration output, a sound-card sine or a generator, shown in XY (D19)
 
 M7–M11 each need written acceptance criteria in `docs/DECISIONS.md` before work starts, in the same style as M0–M6.
 

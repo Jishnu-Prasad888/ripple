@@ -12,6 +12,12 @@ export function defaultDecoder(): DecoderSettings {
     uart: { channel: 0, baud: 115200, dataBits: 8, parity: "none", stopBits: 1, idleLow: false },
     i2c: { scl: 0, sda: 1 },
     spi: { clk: 0, data: 1, cpol: 0, cpha: 0, bits: 8, msbFirst: true, gap: 10e-6 },
+    onewire: { channel: 0 },
+    ws2812: { channel: 0 },
+    nec: { channel: 0, activeLow: true },
+    pwm: { channel: 0, activeLow: false, servo: false },
+    can: { channel: 0, bitrate: 500000, invert: false },
+    sigrok: { decoder: "", channels: {}, options: {}, stack: "", stackOptions: {}, row: "" },
   };
 }
 
@@ -46,7 +52,7 @@ export function defaultSettings(): Settings {
       fft: { enabled: false, source: 0, window: "hann", scale: "db", averages: 1 },
       zoom: { enabled: false, center: 0, factor: 10 },
     },
-    math: { enabled: false, op: "sub", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
+    math: { enabled: false, op: "sub", formula: "(CH1-CH2)*10", a: 0, b: 1, cutoffHz: 1000, voltsPerDiv: 0.5, offset: 0 },
     measurements: [
       { kind: "freq", channel: 0 },
       { kind: "vpp", channel: 0 },
@@ -56,14 +62,18 @@ export function defaultSettings(): Settings {
       { kind: "rise", channel: 1 },
     ],
     measureStats: false,
+    measureTable: [false, false, false],
     measureGate: { mode: "screen", t0: -1e-4, t1: 1e-4 },
+    search: { enabled: false, kind: "edge", source: 0, edge: "rising", level: 0, level2: 1, width: 1e-6 },
     calOutputHz: 1000,
     theme: "dark",
     decoders: [defaultDecoder(), defaultDecoder()],
     analysis: {
       histogram: { enabled: false, source: 0, bins: 256 },
+      jitter: { enabled: false, source: 0, bins: 256 },
       eye: { enabled: false, source: 0, bitRate: null },
       mask: { enabled: false, source: 0, reference: 0, toleranceX: 0.2, toleranceY: 0.4, stopOnFail: false },
+      curve: { enabled: false, ohms: 1000, drive: "calibration", toneHz: 100, toneLevel: 0.5 },
     },
   };
 }
@@ -79,7 +89,12 @@ function merge(into: Record<string, unknown>, from: Record<string, unknown>): vo
     const v = from[k];
     if (v === undefined) continue;
     if (isObj(d)) {
-      if (isObj(v)) merge(d, v);
+      // An empty default is an open-ended map (sigrok channels and
+      // options): take it whole.
+      if (isObj(v)) {
+        if (Object.keys(d).length === 0) into[k] = structuredClone(v);
+        else merge(d, v);
+      }
     } else if (Array.isArray(d)) {
       if (!Array.isArray(v)) continue;
       // Fixed-length tuples of objects (channels, decoders) merge per element;
@@ -109,12 +124,14 @@ export function emptyStatus(): Status {
     source: { kind: "none", name: "No source", serial: null, firmware: null, connected: false, file: null },
     sampleRate: 0,
     recordLength: 0,
+    recordSeq: 0,
     activeChannels: 2,
     hardwareGain: [1, 1],
     digitalZoom: [false, false],
     clipping: [false, false],
     calibrated: false,
     measurements: [],
+    measureTable: [],
     history: { count: 0, index: null },
     perf: { bufferFill: 0, lostBlocks: 0, lostBytes: 0, processingMs: 0, engineFps: 0 },
     messages: [],
@@ -122,6 +139,7 @@ export function emptyStatus(): Status {
     eye: null,
     logger: null,
     bode: null,
+    curve: null,
   };
 }
 
@@ -154,6 +172,10 @@ export const MEASURE_INFO: Record<MeasureKind, { label: string; unit: MeasureUni
   snr: { label: "SNR", unit: "dB", title: "Signal-to-noise ratio" },
   sinad: { label: "SINAD", unit: "dB", title: "Signal to noise and distortion" },
   enob: { label: "ENOB", unit: "bits", title: "Effective number of bits" },
+  settle: { label: "Settle", unit: "s", title: "Settling time (2 %)" },
+  ringfreq: { label: "Ring", unit: "Hz", title: "Ringing frequency" },
+  jitter: { label: "Jitter", unit: "s", title: "Period jitter (RMS)" },
+  jitterpp: { label: "Jit pp", unit: "s", title: "Period jitter (peak to peak)" },
 };
 
 /** Hardware gains of the 6022BE, most sensitive first. */

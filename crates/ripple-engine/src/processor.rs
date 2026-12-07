@@ -9,8 +9,8 @@ use crate::logger::{Logger, LoggerSummary, StopReason};
 use crate::render::Renderer;
 use crate::settings::{Settings, TriggerMode};
 use crate::status::{
-    Badge, BadgeLevel, BodePoint, BodeStatus, EyeStatus, History, LoggerStatus, MaskStatus,
-    RunState, Source, Status, codes,
+    Badge, BadgeLevel, BodePoint, BodeStatus, CurveStatus, EyeStatus, History, LoggerStatus,
+    MaskStatus, RunState, Source, Status, codes,
 };
 use crossbeam_channel::{Receiver, Sender};
 use ripple_core::calibration::{Calibration, VoltLut};
@@ -973,6 +973,7 @@ impl Processor {
         } else {
             (self.settings.window_secs() * s.sample_rate) as u64
         };
+        s.record_seq = if self.have_view { self.view.seq } else { 0 };
         s.active_channels = cfg.channels.count() as u8;
         s.hardware_gain = [cfg.gain[0].factor(), cfg.gain[1].factor()];
         for ch in 0..2 {
@@ -983,6 +984,7 @@ impl Processor {
         s.clipping = self.clipping;
         s.calibrated = self.calibrated;
         s.measurements.clone_from(&self.renderer.measurements);
+        s.measure_table.clone_from(&self.renderer.table);
         s.history = History {
             count: self.history.len(),
             index: self.history_index,
@@ -1003,13 +1005,22 @@ impl Processor {
                 bit_rate: b,
                 ui: 1.0 / b,
             });
+        s.curve = fi
+            .curve
+            .filter(|_| self.settings.analysis.curve.enabled)
+            .map(|c| CurveStatus {
+                part: c.part,
+                value: c.value,
+                at: c.at,
+                v_pp: c.v_pp,
+                i_pp: c.i_pp,
+            });
         s.messages.clear();
         if fi.decode_error {
             s.messages.push(Badge {
                 level: BadgeLevel::Warn,
                 code: codes::DECODE_ERROR,
-                text: "Decoder errors in this record (framing, parity, NACK or incomplete word)"
-                    .into(),
+                text: "Decoder errors in this record (framing, parity, NACK, CRC, stuffing or incomplete word)".into(),
             });
         }
         if let Some((tested, failed)) = fi.mask.filter(|m| m.1 > 0) {

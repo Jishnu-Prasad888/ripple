@@ -44,7 +44,16 @@ pub enum Waveform {
     /// ([`Signal::i2c`], [`Signal::spi`]): two patterns of the same length
     /// and rate set on both channels together stay phase-locked.
     Pattern { rate: f64, levels: Vec<u8> },
+    /// One period of an arbitrary waveform in volts, [`TABLE_LEN`] points,
+    /// interpolated; `offset` is added, `amplitude` ignored. Used for the
+    /// component tester ([`crate::curve`]): tables of the same frequency set
+    /// on both channels together stay phase-locked.
+    Table { volts: std::sync::Arc<[f32]> },
 }
+
+/// Points per period of a [`Waveform::Table`].
+pub const TABLE_LEN: usize = 1 << TABLE_BITS;
+const TABLE_BITS: u32 = 13;
 
 /// One channel's input signal, in volts at the BNC input.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +135,16 @@ impl Signal {
             0.0,
             amplitude,
         )
+    }
+
+    /// One period of `volts` (resampled to [`TABLE_LEN`] points), repeated
+    /// at `frequency`.
+    pub fn table(frequency: f64, volts: &[f32]) -> Signal {
+        let n = volts.len().max(1);
+        let t: Vec<f32> = (0..TABLE_LEN)
+            .map(|k| volts.get(k * n / TABLE_LEN).copied().unwrap_or(0.0))
+            .collect();
+        Signal::new(Waveform::Table { volts: t.into() }, frequency, 1.0)
     }
 
     pub fn am_sine(frequency: f64, amplitude: f32, mod_hz: f64, depth: f32) -> Signal {
@@ -333,6 +352,7 @@ mod shape {
     /// Bit table at a fixed slot rate (UART and `Pattern`).
     pub const UART: u8 = 7;
     pub const AM: u8 = 8;
+    pub const TABLE: u8 = 9;
 }
 
 /// Generates one channel's raw codes.
@@ -360,6 +380,8 @@ pub(crate) struct Gen {
     bit_pos: u64,
     bit_inc: u64,
     bit_wrap: u64,
+    /// `Table`: counts per point, plus the first point again at the end.
+    tab: Vec<f32>,
     rng: u64,
 }
 
@@ -386,6 +408,7 @@ impl Gen {
             bit_pos: 0,
             bit_inc: 0,
             bit_wrap: 0,
+            tab: Vec::new(),
             // xorshift must not start at 0.
             rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
         };
@@ -410,6 +433,7 @@ impl Gen {
             Waveform::Uart { .. } => shape::UART,
             Waveform::AmSine { .. } => shape::AM,
             Waveform::Pattern { .. } => shape::UART,
+            Waveform::Table { .. } => shape::TABLE,
         };
         self.bits.clear();
         match &signal.waveform {
@@ -480,6 +504,15 @@ impl Gen {
                 self.mod_inc = phase_inc(*mod_hz, rate);
                 self.depth = *depth;
             }
+            Waveform::Table { volts } => {
+                self.tab.clear();
+                let base = self.base;
+                let cpv = counts_per_volt;
+                self.tab.extend(volts.iter().map(|v| base + v * cpv));
+                self.tab.resize(TABLE_LEN, base);
+                let first = self.tab[0];
+                self.tab.push(first);
+            }
             _ => {}
         }
     }
@@ -540,6 +573,14 @@ impl Gen {
                 }
                 self.base + self.amp * f32::from(bit)
             }
+            shape::TABLE => {
+                let i = (p >> (64 - TABLE_BITS)) as usize;
+                let f = ((p << TABLE_BITS) >> 40) as f32 * (1.0 / 16_777_216.0);
+                match (self.tab.get(i), self.tab.get(i + 1)) {
+                    (Some(&a), Some(&b)) => a + (b - a) * f,
+                    _ => self.base,
+                }
+            }
             shape::AM => {
                 let m = self.sine[(self.mod_phase >> (64 - SINE_BITS)) as usize];
                 self.mod_phase = self.mod_phase.wrapping_add(self.mod_inc);
@@ -599,6 +640,7 @@ impl Gen {
             shape::PULSE => self.run_shape::<{ shape::PULSE }>(buf, offset, stride),
             shape::UART => self.run_shape::<{ shape::UART }>(buf, offset, stride),
             shape::AM => self.run_shape::<{ shape::AM }>(buf, offset, stride),
+            shape::TABLE => self.run_shape::<{ shape::TABLE }>(buf, offset, stride),
             _ => self.run_shape::<{ shape::DC }>(buf, offset, stride),
         }
     }

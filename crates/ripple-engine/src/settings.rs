@@ -31,10 +31,64 @@ pub struct Settings {
     pub analysis: AnalysisSettings,
     pub measurements: Vec<MeasurementSel>,
     pub measure_stats: bool,
+    /// Measurement table (v3): every single-channel measurement for each
+    /// source switched on here (CH1, CH2, Math), in `Status.measureTable`.
+    pub measure_table: [bool; 3],
     /// Which part of the record measurements use (v3).
     pub measure_gate: MeasureGate,
+    /// Event search over the whole record (v3).
+    pub search: SearchSettings,
     pub cal_output_hz: u32,
     pub theme: Theme,
+}
+
+/// Event search (v3): edges, runts or glitches on one source.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SearchSettings {
+    pub enabled: bool,
+    pub kind: SearchKind,
+    /// 0 = CH1, 1 = CH2, 2 = MATH.
+    pub source: u8,
+    pub edge: SearchEdge,
+    /// Volts: the edge/glitch level, or the runt's lower threshold.
+    pub level: f64,
+    /// Volts: the runt's upper threshold.
+    pub level2: f64,
+    /// Seconds: glitches are pulses narrower than this.
+    pub width: f64,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        SearchSettings {
+            enabled: false,
+            kind: SearchKind::Edge,
+            source: 0,
+            edge: SearchEdge::Rising,
+            level: 0.0,
+            level2: 1.0,
+            width: 1e-6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchEdge {
+    #[default]
+    Rising,
+    Falling,
+    Either,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchKind {
+    #[default]
+    Edge,
+    Runt,
+    Glitch,
 }
 
 /// Where measurements look (v3): the whole screen, between the time
@@ -258,6 +312,163 @@ pub enum DecoderKind {
     Uart,
     I2c,
     Spi,
+    /// v3
+    Onewire,
+    Ws2812,
+    Nec,
+    Pwm,
+    Can,
+    /// A sigrok decoder run by libsigrokdecode (v3); decoded on request.
+    Sigrok,
+}
+
+/// A sigrok option value: the decoder's default fixes its type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SigrokValue {
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+impl SigrokValue {
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            SigrokValue::Int(v) => Some(*v),
+            SigrokValue::Float(v) if v.is_finite() => Some(v.round() as i64),
+            SigrokValue::Str(s) => s.trim().parse().ok(),
+            SigrokValue::Float(_) => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            SigrokValue::Int(v) => Some(*v as f64),
+            SigrokValue::Float(v) => v.is_finite().then_some(*v),
+            SigrokValue::Str(s) => s.trim().parse().ok(),
+        }
+    }
+}
+
+impl std::fmt::Display for SigrokValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SigrokValue::Int(v) => write!(f, "{v}"),
+            SigrokValue::Float(v) => write!(f, "{v}"),
+            SigrokValue::Str(s) => f.write_str(s),
+        }
+    }
+}
+
+/// A lane running a sigrok decoder (v3).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SigrokSettings {
+    /// Decoder id, e.g. "uart"; empty = none chosen.
+    pub decoder: String,
+    /// Decoder channel id → scope channel (0 or 1). Unmapped optional
+    /// channels are left out.
+    pub channels: std::collections::BTreeMap<String, u8>,
+    /// Option id → value; missing options keep the decoder's default.
+    pub options: std::collections::BTreeMap<String, SigrokValue>,
+    /// A decoder stacked on the first (e.g. "eeprom24xx" on "i2c"); empty = none.
+    pub stack: String,
+    pub stack_options: std::collections::BTreeMap<String, SigrokValue>,
+    /// Annotation row the lane shows (frontend only); empty = the first.
+    pub row: String,
+}
+
+impl SigrokSettings {
+    const MAX_ENTRIES: usize = 64;
+    const MAX_TEXT: usize = 256;
+
+    fn normalize(&mut self) {
+        let text = |s: &mut String| {
+            if s.len() > Self::MAX_TEXT {
+                let mut n = Self::MAX_TEXT;
+                while !s.is_char_boundary(n) {
+                    n -= 1;
+                }
+                s.truncate(n);
+            }
+        };
+        text(&mut self.decoder);
+        text(&mut self.stack);
+        text(&mut self.row);
+        for c in self.channels.values_mut() {
+            *c = (*c).min(1);
+        }
+        while self.channels.len() > Self::MAX_ENTRIES {
+            self.channels.pop_last();
+        }
+        for m in [&mut self.options, &mut self.stack_options] {
+            while m.len() > Self::MAX_ENTRIES {
+                m.pop_last();
+            }
+            for v in m.values_mut() {
+                if let SigrokValue::Str(s) = v {
+                    text(s);
+                }
+                if matches!(v, SigrokValue::Float(f) if !f.is_finite()) {
+                    *v = SigrokValue::Float(0.0);
+                }
+            }
+        }
+    }
+}
+
+/// Single-line decoders that need only the input channel (1-Wire, WS2812).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LineDecoderSettings {
+    pub channel: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NecSettings {
+    pub channel: u8,
+    /// Marks are low (an IR receiver module's output).
+    pub active_low: bool,
+}
+
+impl Default for NecSettings {
+    fn default() -> Self {
+        NecSettings {
+            channel: 0,
+            active_low: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PwmSettings {
+    pub channel: u8,
+    pub active_low: bool,
+    /// Show pulse widths in µs (hobby servos) rather than duty and frequency
+    /// (frontend only).
+    pub servo: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CanSettings {
+    pub channel: u8,
+    /// Bits per second.
+    pub bitrate: f64,
+    /// Dominant is high (a line probed before an inverting stage).
+    pub invert: bool,
+}
+
+impl Default for CanSettings {
+    fn default() -> Self {
+        CanSettings {
+            channel: 0,
+            bitrate: 500_000.0,
+            invert: false,
+        }
+    }
 }
 
 /// How the frontend prints decoded values (frontend only).
@@ -312,7 +523,7 @@ pub struct SpiSettings {
     pub gap: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DecoderSettings {
     pub enabled: bool,
@@ -324,6 +535,12 @@ pub struct DecoderSettings {
     pub uart: UartSettings,
     pub i2c: I2cSettings,
     pub spi: SpiSettings,
+    pub onewire: LineDecoderSettings,
+    pub ws2812: LineDecoderSettings,
+    pub nec: NecSettings,
+    pub pwm: PwmSettings,
+    pub can: CanSettings,
+    pub sigrok: SigrokSettings,
 }
 
 impl DecoderSettings {
@@ -333,6 +550,12 @@ impl DecoderSettings {
             DecoderKind::Uart => self.uart.channel == ch,
             DecoderKind::I2c => self.i2c.scl == ch || self.i2c.sda == ch,
             DecoderKind::Spi => self.spi.clk == ch || self.spi.data == ch,
+            DecoderKind::Onewire => self.onewire.channel == ch,
+            DecoderKind::Ws2812 => self.ws2812.channel == ch,
+            DecoderKind::Nec => self.nec.channel == ch,
+            DecoderKind::Pwm => self.pwm.channel == ch,
+            DecoderKind::Can => self.can.channel == ch,
+            DecoderKind::Sigrok => self.sigrok.channels.values().any(|&c| c == ch),
         }
     }
 }
@@ -393,8 +616,53 @@ pub struct MaskSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct AnalysisSettings {
     pub histogram: HistogramSettings,
+    /// Timing histogram of single periods (v3); `bins` 16..=1024.
+    pub jitter: HistogramSettings,
     pub eye: EyeSettings,
     pub mask: MaskSettings,
+    /// Component tester (v3).
+    pub curve: CurveSettings,
+}
+
+/// What drives the component tester's series resistor (v3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CurveDrive {
+    /// The scope's calibration output (0–2 V square at `calOutputHz`).
+    #[default]
+    Calibration,
+    /// A sine from the sound card, started by the app.
+    Sound,
+    /// Anything else the user connects.
+    External,
+}
+
+/// Component tester (v3): the part's I–V curve in XY. CH1 is across the
+/// part, CH2 on the drive side of the series resistor `ohms`; the XY view
+/// plots CH1 against CH2 − CH1 (the resistor's voltage, ∝ current).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CurveSettings {
+    pub enabled: bool,
+    /// Series resistor, 1 Ω – 10 MΩ.
+    pub ohms: f64,
+    pub drive: CurveDrive,
+    /// Sound-card drive: 20 Hz – 20 kHz.
+    pub tone_hz: f64,
+    /// Sound-card drive: 0–1 of full scale.
+    pub tone_level: f64,
+}
+
+impl Default for CurveSettings {
+    fn default() -> Self {
+        CurveSettings {
+            enabled: false,
+            ohms: 1000.0,
+            drive: CurveDrive::Calibration,
+            tone_hz: 100.0,
+            tone_level: 0.5,
+        }
+    }
 }
 
 /// Zoom window (v2).
@@ -454,16 +722,29 @@ pub struct Display {
     pub zoom: ZoomSettings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MathSettings {
     pub enabled: bool,
     pub op: MathOp,
+    /// Used when `op` is `formula` (v3), e.g. `(CH1-CH2)*10`.
+    pub formula: String,
     pub a: u8,
     pub b: u8,
     pub cutoff_hz: f64,
     pub volts_per_div: f64,
     pub offset: f64,
+}
+
+impl MathSettings {
+    /// True if the math channel reads channel `ch` (0 or 1).
+    pub fn uses(&self, ch: u8) -> bool {
+        if self.op == MathOp::Formula {
+            let name = if ch == 0 { "ch1" } else { "ch2" };
+            return self.formula.to_ascii_lowercase().contains(name);
+        }
+        self.a == ch || (self.op.is_binary() && self.b == ch)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -618,6 +899,12 @@ impl Default for DecoderSettings {
             uart: UartSettings::default(),
             i2c: I2cSettings::default(),
             spi: SpiSettings::default(),
+            onewire: LineDecoderSettings::default(),
+            ws2812: LineDecoderSettings::default(),
+            nec: NecSettings::default(),
+            pwm: PwmSettings::default(),
+            can: CanSettings::default(),
+            sigrok: SigrokSettings::default(),
         }
     }
 }
@@ -698,6 +985,7 @@ impl Default for MathSettings {
         MathSettings {
             enabled: false,
             op: MathOp::Add,
+            formula: "(CH1-CH2)*10".to_string(),
             a: 0,
             b: 1,
             cutoff_hz: 1000.0,
@@ -726,8 +1014,9 @@ impl Default for Settings {
             acquisition: Acquisition::default(),
             display: Display::default(),
             math: MathSettings::default(),
-            decoders: [DecoderSettings::default(); 2],
+            decoders: std::array::from_fn(|_| DecoderSettings::default()),
             analysis: AnalysisSettings::default(),
+            measure_table: [false; 3],
             measurements: vec![
                 MeasurementSel {
                     kind: MeasureKind::Freq,
@@ -752,6 +1041,7 @@ impl Default for Settings {
             ],
             measure_stats: false,
             measure_gate: MeasureGate::default(),
+            search: SearchSettings::default(),
             cal_output_hz: 1000,
             theme: Theme::Dark,
         }
@@ -814,6 +1104,13 @@ impl Settings {
             };
             d.i2c.scl = d.i2c.scl.min(1);
             d.i2c.sda = d.i2c.sda.min(1);
+            d.onewire.channel = d.onewire.channel.min(1);
+            d.ws2812.channel = d.ws2812.channel.min(1);
+            d.nec.channel = d.nec.channel.min(1);
+            d.pwm.channel = d.pwm.channel.min(1);
+            d.can.channel = d.can.channel.min(1);
+            d.can.bitrate = finite_or(d.can.bitrate, 500_000.0).clamp(1_000.0, 1e6);
+            d.sigrok.normalize();
             let p = &mut d.spi;
             p.clk = p.clk.min(1);
             p.data = p.data.min(1);
@@ -825,6 +1122,8 @@ impl Settings {
         let an = &mut self.analysis;
         an.histogram.source = an.histogram.source.min(2);
         an.histogram.bins = an.histogram.bins.clamp(16, 1024);
+        an.jitter.bins = an.jitter.bins.clamp(16, 1024);
+        an.jitter.source = an.jitter.source.min(2);
         an.eye.source = an.eye.source.min(1);
         an.eye.bit_rate = an
             .eye
@@ -835,6 +1134,9 @@ impl Settings {
         an.mask.reference = an.mask.reference.min(3);
         an.mask.tolerance_x = finite_or(an.mask.tolerance_x, 0.2).clamp(0.0, 10.0);
         an.mask.tolerance_y = finite_or(an.mask.tolerance_y, 0.4).clamp(0.0, 8.0);
+        an.curve.ohms = finite_or(an.curve.ohms, 1000.0).clamp(1.0, 10e6);
+        an.curve.tone_hz = finite_or(an.curve.tone_hz, 100.0).clamp(20.0, 20_000.0);
+        an.curve.tone_level = finite_or(an.curve.tone_level, 0.5).clamp(0.0, 1.0);
         let a = &mut self.acquisition;
         a.averages = a.averages.clamp(2, 256);
         a.sample_rate = a
@@ -853,11 +1155,23 @@ impl Settings {
         let g = &mut self.measure_gate;
         let (t0, t1) = ordered(finite_or(g.t0, -1e-4), finite_or(g.t1, 1e-4));
         (g.t0, g.t1) = (t0.clamp(-1e4, 1e4), t1.clamp(-1e4, 1e4));
+        let q = &mut self.search;
+        q.source = q.source.min(2);
+        q.level = finite_or(q.level, 0.0).clamp(-1e4, 1e4);
+        q.level2 = finite_or(q.level2, 1.0).clamp(-1e4, 1e4);
+        q.width = finite_or(q.width, 1e-6).clamp(1e-9, 1e3);
         let m = &mut self.math;
         m.a = m.a.min(1);
         m.b = m.b.min(1);
         m.cutoff_hz = finite_or(m.cutoff_hz, 1000.0).clamp(0.01, 1e8);
         m.volts_per_div = finite_or(m.volts_per_div, 1.0).clamp(1e-6, 1e6);
+        if m.formula.len() > ripple_dsp::formula::MAX_LEN {
+            let mut end = ripple_dsp::formula::MAX_LEN;
+            while !m.formula.is_char_boundary(end) {
+                end -= 1;
+            }
+            m.formula.truncate(end);
+        }
         self.measurements.truncate(MAX_MEASUREMENTS);
         for s in &mut self.measurements {
             s.channel = s.channel.min(2);
@@ -878,18 +1192,17 @@ impl Settings {
 
     /// Whether CH2 has to be streamed.
     pub fn needs_ch2(&self) -> bool {
-        let math_ch2 = self.math.enabled && (self.math.a == 1 || self.math.b == 1);
+        let math_ch2 = self.math.enabled && self.math.uses(1);
         let an = &self.analysis;
         self.channels[1].enabled
             || math_ch2
             || self.display.xy
             || (self.trigger.source == 1 && !self.roll())
-            || (self.trigger.source == 2
-                && self.math.enabled
-                && (self.math.a == 1 || self.math.b == 1)
-                && !self.roll())
+            || (self.trigger.source == 2 && math_ch2 && !self.roll())
             || self.decoders.iter().any(|d| d.enabled && d.uses_channel(1))
             || (an.histogram.enabled && an.histogram.source == 1)
+            || (an.jitter.enabled && an.jitter.source == 1)
+            || (self.search.enabled && self.search.source == 1)
             || (an.eye.enabled && an.eye.source == 1)
             || (an.mask.enabled && an.mask.source == 1)
             || !self.channels[0].enabled
@@ -1006,7 +1319,7 @@ mod tests {
         assert_eq!(s.trigger.kind, TriggerType::Edge);
         assert_eq!(s.trigger.reject, TriggerReject::Off);
         assert_eq!(s.trigger.pulse, PulseTrigger::default());
-        assert_eq!(s.decoders, [DecoderSettings::default(); 2]);
+        assert_eq!(s.decoders, Settings::default().decoders);
         assert_eq!(s.analysis, AnalysisSettings::default());
         assert_eq!(s.display.zoom, ZoomSettings::default());
         assert_eq!(s.acquisition.ets_factor, 10);

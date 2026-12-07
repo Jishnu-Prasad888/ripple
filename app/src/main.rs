@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod automation;
 mod commands;
 mod paths;
 mod setups;
@@ -52,6 +53,12 @@ fn main() {
             commands::connect_demo,
             commands::connect_hardware,
             commands::save_svg,
+            commands::save_report,
+            commands::get_automation,
+            commands::set_remote,
+            commands::set_actions,
+            commands::curve_tone,
+            commands::curve_demo,
             commands::list_setups,
             commands::save_setup,
             commands::load_setup,
@@ -61,6 +68,8 @@ fn main() {
             commands::list_audio_outputs,
             commands::bode_start,
             commands::bode_stop,
+            commands::sigrok_status,
+            commands::sigrok_decode,
         ])
         .build(tauri::generate_context!());
     match app {

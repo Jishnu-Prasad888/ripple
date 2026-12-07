@@ -243,3 +243,84 @@ component through a series resistor, the XY view shows its I–V curve,
 and a resistor, a diode and a capacitor give their textbook shapes on
 the simulator.
 
+
+## D16: libsigrokdecode through dlopen (engine)
+
+sigrok decoders run in libsigrokdecode, a C library embedding Python.
+Linking it would make it a hard dependency of every build and package,
+so the engine loads it at run time with `libloading` (=0.9.1, already in
+the tree through Tauri) and degrades to a message with the install
+command when it is missing. The C structs are read by the layouts in
+0.5's `libsigrokdecode.h`; 0.6 inserts one list (`tags`) into
+`struct srd_decoder`, so the version is checked first and other versions
+are refused rather than misread. The library and its interpreter live on
+one worker thread; the annotation callback, called from decoder threads,
+only appends under a mutex. Results travel as JSON from a command rather
+than in frames: they are text, and a slow Python decoder must never hold
+up acquisition. The engine test that runs a real decoder is `#[ignore]`d
+and was run against the Ubuntu 24.04 package (0.5.3, extracted without
+installing): UART, MIDI stacked on UART, and a missing-channel error.
+
+## D17: Interchange files without a ZIP crate (file)
+
+A sigrok session is a ZIP. The entries are written stored (no
+compression) by a ~70-line writer over `crc32fast`, which was already in
+the tree; a ZIP crate would add a dependency tree for one file type, and
+libsigrok reads stored entries like any other. The cost is size (an
+uncompressed 8-bit record per logic byte and 4 bytes per analog sample)
+and a 4 GiB limit. Logic levels come from each channel's own levels
+rather than a user threshold: exports must work on any record without
+another dialog, and the analog data travels alongside for anyone who
+wants a different cut. Both writers were checked against sigrok-cli
+0.7.2 (Ubuntu 24.04 package, extracted without installing): UART
+decodes from the `.sr` and from the `.vcd`, which reads back at the true
+sample rate.
+
+## D18: Remote control in the engine, automation outside Settings (engine, app)
+
+The SCPI server is in the engine behind a small `Host` trait, so the app
+and `ripple-cli serve` share it and the Python module can be tested
+against the simulator without a window. It listens on 127.0.0.1 only,
+is off until turned on, and every change it makes goes through the same
+normalisation as the UI's and is pushed to the UI as an event, so the
+screen never disagrees with the engine. The protocol is SCPI-shaped
+rather than full SCPI (no `;` chains, no `*ESR` status model): the
+headers people expect from bench scopes work, and anything else is
+reachable as JSON by settings path, which needs no new header for each
+future setting. A query that fails still answers one line (`ERR …`), so
+a client never hangs waiting for a reply that will not come.
+
+Event actions live in the app, which owns the captures directory, and
+read events from the status stream (a new triggered record, a rise in
+mask failures). Their configuration is in its own file, changed only by
+UI commands: if it were part of `Settings`, a remote client, a saved
+setup or a capture's stored view could turn on running a shell command.
+Commands run through `sh -c`, are off by default, are skipped while the
+previous run is still going, and all actions honour a minimum interval
+of at least 0.5 s.
+
+
+## D19: The component tester's drive (engine, app)
+
+D15 has the calibration output drive the tester. On the 6022BE that is
+a unipolar 0–2 V square, which never sweeps a part through its curve: a
+resistor still draws its line (two end points joined by the edges) and
+a capacitor its charge and discharge, but a diode shows only two
+operating points and nothing reverse-biased. So the tester also takes a
+sine from the sound card's line output, played by the app (about ±1 V,
+enough to pass a silicon diode's knee behind 100–1000 Ω), or from any
+external generator. The calibration output stays the default because it
+needs no extra wiring; the panel says what it cannot show. The
+simulator's acceptance test drives the resistor, diode and capacitor
+with a sine for the textbook shapes, and also checks the resistor and
+capacitor with the calibration square.
+
+Wiring is two probes, not one with a current sense: CH1 across the
+part, CH2 on the drive side of the series resistor, current
+`(CH2 − CH1) / R`. Both probes ground to the part's grounded leg. The
+part is recognised from the trace: open or short if one voltage stays
+under 3 % of the drive; a resistor if a line through the origin fits
+(r² > 0.97); a capacitor if the voltage fits the integrated current
+(`v = q/C + b`; integrating averages the 8-bit quantisation where a
+derivative would amplify it); a diode if current flows one way only,
+after a knee, reported as the forward voltage at the peak current.

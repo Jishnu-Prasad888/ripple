@@ -3,14 +3,21 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Backend, SaveKind } from "./backend";
 import type {
+  ActionsConfig,
+  AppEvent,
+  AutomationState,
   BodeRequest,
   CalibrationResult,
   CalibrationStep,
   CaptureInfo,
   ChannelIndex,
+  DemoPart,
   ExportFormat,
   MeasureChannel,
+  RemoteConfig,
   RunAction,
+  SigrokDecoded,
+  SigrokStatus,
   Settings,
   SetupInfo,
   Status,
@@ -22,6 +29,9 @@ const FILTERS: Record<SaveKind, { name: string; extensions: string[] }> = {
   csv: { name: "CSV", extensions: ["csv"] },
   npy: { name: "NumPy array", extensions: ["npy"] },
   wav: { name: "WAV audio", extensions: ["wav"] },
+  sr: { name: "sigrok session", extensions: ["sr"] },
+  vcd: { name: "Value Change Dump", extensions: ["vcd"] },
+  html: { name: "HTML report", extensions: ["html"] },
 };
 
 export class TauriBackend implements Backend {
@@ -29,8 +39,9 @@ export class TauriBackend implements Backend {
   // Kept alive for the lifetime of the app: dropping them would unregister the callbacks.
   private frames: Channel<ArrayBuffer | number[]> | null = null;
   private status: Channel<Status> | null = null;
+  private events: Channel<AppEvent> | null = null;
 
-  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void): Promise<void> {
+  async subscribe(onFrame: (buf: ArrayBuffer) => void, onStatus: (s: Status) => void, onEvent?: (e: AppEvent) => void): Promise<void> {
     this.frames = new Channel<ArrayBuffer | number[]>((msg) => {
       // Raw bodies arrive as ArrayBuffer; tolerate a JSON byte array too.
       if (msg instanceof ArrayBuffer) onFrame(msg);
@@ -38,7 +49,8 @@ export class TauriBackend implements Backend {
       else if (Array.isArray(msg)) onFrame(new Uint8Array(msg).buffer);
     });
     this.status = new Channel<Status>(onStatus);
-    await invoke("subscribe", { frames: this.frames, status: this.status });
+    this.events = new Channel<AppEvent>(onEvent ?? (() => {}));
+    await invoke("subscribe", { frames: this.frames, status: this.status, events: this.events });
   }
 
   getSettings(): Promise<Settings> {
@@ -93,6 +105,24 @@ export class TauriBackend implements Backend {
     return invoke("connect_hardware");
   }
 
+  getAutomation(): Promise<AutomationState> {
+    return invoke<AutomationState>("get_automation");
+  }
+  setRemote(remote: RemoteConfig): Promise<AutomationState> {
+    return invoke<AutomationState>("set_remote", { remote });
+  }
+  setActions(actions: ActionsConfig): Promise<AutomationState> {
+    return invoke<AutomationState>("set_actions", { actions });
+  }
+  curveTone(on: boolean, freq: number, level: number, device: string | null): Promise<void> {
+    return invoke("curve_tone", { on, freq, level, device });
+  }
+  curveDemo(part: DemoPart | null): Promise<string> {
+    return invoke<string>("curve_demo", { part });
+  }
+  saveReport(html: string, path: string | null): Promise<string> {
+    return invoke<string>("save_report", { html, path });
+  }
   saveSvg(svg: string, path: string | null): Promise<string> {
     return invoke<string>("save_svg", { svg, path });
   }
@@ -122,6 +152,12 @@ export class TauriBackend implements Backend {
   }
   bodeStop(): Promise<void> {
     return invoke("bode_stop");
+  }
+  sigrokStatus(): Promise<SigrokStatus> {
+    return invoke<SigrokStatus>("sigrok_status");
+  }
+  sigrokDecode(lane: 0 | 1): Promise<SigrokDecoded> {
+    return invoke<SigrokDecoded>("sigrok_decode", { lane });
   }
 
   async pickOpenCapture(): Promise<string | null> {

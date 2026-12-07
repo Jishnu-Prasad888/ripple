@@ -8,11 +8,14 @@
 
 pub mod analysis;
 pub mod autoset;
+pub mod curve;
 pub mod decimate;
 pub mod decode;
 pub mod fft;
+pub mod formula;
 pub mod math;
 pub mod measure;
+pub mod search;
 pub mod tone;
 pub mod xy;
 

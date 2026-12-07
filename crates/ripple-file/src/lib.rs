@@ -18,6 +18,7 @@
 mod error;
 mod export;
 pub mod format;
+mod interchange;
 mod meta;
 mod read;
 mod thumbnail;
@@ -26,6 +27,9 @@ mod write;
 pub use error::{FileError, Result};
 pub use export::{export_csv, export_csv_to, export_npy, export_npy_to, export_wav, sample_time};
 pub use format::FORMAT_VERSION;
+pub use interchange::{
+    export_sr, export_sr_to, export_vcd, export_vcd_to, logic_levels, logic_threshold,
+};
 pub use meta::{Capture, CaptureMeta, ChannelMeta, now_unix_ms};
 pub use read::{Chunk, ChunkReader, load, read_meta};
 pub use thumbnail::{THUMBNAIL_COLUMNS, Thumbnail, ThumbnailBuilder};

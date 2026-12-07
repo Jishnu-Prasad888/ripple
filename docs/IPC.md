@@ -58,6 +58,8 @@ Then `section_count` sections, each: `kind` u8, `channel` u8, `flags` u16,
 | 6 | Histogram | `[v0, dv, n0, n1, …]`: bin `i` counts samples in `[v0 + i·dv, v0 + (i+1)·dv)` |
 | 7 | Density | eye diagram: `[w, h, t0, dt, v0, dv, c0, c1, …]`, `w·h` counts, row-major, row 0 = lowest voltage |
 | 8 | ZoomTrace | zoom window trace: `[t_start, t_step, min[columns], max[columns]]` |
+| 10 | SearchHits | v3, when `search.enabled`: triples `[t, width, dir]` over the whole valid record (not just the screen), at most 2000: seconds from the trigger, pulse width in seconds (0 for edges), 1 = rising edge or positive pulse. Flag bit0 = more hits than sent. Channel = source |
+| 9 | PeriodHistogram | v3, when `analysis.jitter.enabled`: `[p0, dp, mean, rms, n0, n1, …]`; bin `i` counts single periods (s) in `[p0 + i·dp, p0 + (i+1)·dp)`; `mean` and `rms` over every period in the measurement gate. Channel = source |
 
 Channels: 0 = CH1, 1 = CH2, 2 = MATH, 3 + n = reference n (n < 4),
 10 = MASK (a Trace whose min/max are the mask's lower/upper envelope).
@@ -89,12 +91,14 @@ interface Status {
   };
   sampleRate: number;             // Hz per channel
   recordLength: number;           // samples per channel
+  recordSeq: number;              // v3: changes whenever another record is shown
   activeChannels: 1 | 2;
   hardwareGain: [number, number]; // 1, 2, 5 or 10
   digitalZoom: [boolean, boolean];// V/div is not a native hardware range
   clipping: [boolean, boolean];   // raw 0 or 255 seen in the last record
   calibrated: boolean;            // calibration loaded for this device
   measurements: MeasurementValue[];
+  measureTable: MeasurementValue[];  // v3: see "Measurement table"; [] when off, stats always null
   history: { count: number; index: number | null }; // index set while browsing
   perf: {
     bufferFill: number;           // 0..1
@@ -159,12 +163,23 @@ interface Settings {
            scale: "db" | "linear"; averages: number };
   };
   math: { enabled: boolean;
-          op: "add" | "sub" | "mul" | "div" | "integrate" | "differentiate" | "lowpass" | "highpass";
+          op: "add" | "sub" | "mul" | "div" | "integrate" | "differentiate" | "lowpass" | "highpass"
+            | "formula";                                 // v3
+          formula: string;   // v3, used by "formula": e.g. "(CH1-CH2)*10", ≤ 256 bytes,
+                             // grammar in crates/ripple-dsp/src/formula.rs
           a: 0 | 1; b: 0 | 1; cutoffHz: number; voltsPerDiv: number; offset: number };
   measurements: { kind: MeasureKind; channel: 0 | 1 | 2 }[];   // up to 8
   measureStats: boolean;
+  measureTable: [boolean, boolean, boolean];            // v3: CH1, CH2, Math in the measurement table; default all false
   measureGate: { mode: "screen" | "cursors" | "zoom";   // v3; default "screen"
                  t0: number; t1: number };              // s from trigger, ±1e4, for "cursors"
+  search: { enabled: boolean;                           // v3: hits in section 10
+            kind: "edge" | "runt" | "glitch";
+            source: 0 | 1 | 2;
+            edge: "rising" | "falling" | "either";      // for "edge"
+            level: number;     // V: edge/glitch level, runt lower threshold (hysteresis 0.1 div)
+            level2: number;    // V: runt upper threshold
+            width: number };   // s, 1e-9..1e3: glitches are pulses narrower than this
   calOutputHz: number;            // 32..100000
   theme: "dark" | "light";        // frontend only
 }
@@ -193,7 +208,7 @@ rejected promise with a string message.
 
 | Command | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `subscribe` | `{ frames: Channel<ArrayBuffer>, status: Channel<Status> }` | `void` | Call once at start-up |
+| `subscribe` | `{ frames: Channel<ArrayBuffer>, status: Channel<Status>, events: Channel<AppEvent> }` | `void` | Call once at start-up. `events` is v3 (see "Remote control and event actions") |
 | `get_settings` | — | `Settings` | Persisted settings from the last session |
 | `apply_settings` | `{ settings }` | `Settings` | Normalised |
 | `run_control` | `{ action: "run" \| "stop" \| "single" \| "toggle_pause" }` | `void` | `toggle_pause` = Space |
@@ -203,7 +218,7 @@ rejected promise with a string message.
 | `save_capture` | `{ path: string \| null, note: string, tags: string[] }` | `string` | null path = default `~/Documents/Ripple/ripple_<timestamp>.ripple`; returns path |
 | `open_capture` | `{ path: string }` | `void` | Switches the source to file replay |
 | `close_capture` | — | `void` | Back to live (or demo) |
-| `export_capture` | `{ path: string, format: "csv" \| "npy" \| "wav" }` | `void` | Current record |
+| `export_capture` | `{ path: string, format: "csv" \| "npy" \| "wav" \| "sr" \| "vcd" }` | `void` | Current record. `sr` and `vcd` are v3; see "Interchange exports" |
 | `list_captures` | — | `CaptureInfo[]` | Files in the captures directory |
 | `save_screenshot` | `{ pngBase64: string, copy: boolean }` | `string` | `copy: false` saves to `~/Pictures/Ripple/ripple_<timestamp>.png` and returns the path. `copy: true` copies the image to the clipboard instead and returns the literal string `"clipboard"` |
 | `calibration_measure` | `{ step: "zero" \| "gain", channel: 0 \| 1 }` | `CalibrationResult` | Wizard steps; uses the scope's own calibration output for gain |
@@ -271,15 +286,51 @@ thresholds). The **trigger point**, the moment placed at `position`, is:
 ```ts
 interface DecoderSettings {
   enabled: boolean;
-  kind: "uart" | "i2c" | "spi";
+  kind: "uart" | "i2c" | "spi" | "onewire" | "ws2812" | "nec" | "pwm" | "can" | "sigrok";   // v3 adds the last six
   threshold: [number | null, number | null];   // volts per channel; null = auto (midway between levels)
   format: "hex" | "dec" | "ascii" | "bin";     // frontend only
   uart: { channel: 0 | 1; baud: number; dataBits: 5 | 6 | 7 | 8 | 9; parity: "none" | "even" | "odd";
           stopBits: 1 | 1.5 | 2; idleLow: boolean };
   i2c:  { scl: 0 | 1; sda: 0 | 1 };
   spi:  { clk: 0 | 1; data: 0 | 1; cpol: 0 | 1; cpha: 0 | 1; bits: number; msbFirst: boolean; gap: number };
+  // v3
+  onewire: { channel: 0 | 1 };
+  ws2812:  { channel: 0 | 1 };
+  nec:     { channel: 0 | 1; activeLow: boolean };                // default true (IR receiver output)
+  pwm:     { channel: 0 | 1; activeLow: boolean; servo: boolean }; // servo: frontend only
+  can:     { channel: 0 | 1; bitrate: number; invert: boolean };   // 1 k..1 M b/s, default 500 k
+  sigrok:  { decoder: string;                          // sigrok decoder id, "" = none
+             channels: Record<string, 0 | 1>;          // decoder channel id → scope channel
+             options: Record<string, number | string>; // missing = the decoder's default
+             stack: string;                            // decoder stacked on the first, "" = none
+             stackOptions: Record<string, number | string>;
+             row: string };                            // frontend only: "<0|1>:<row id>" shown, "" = first
 }
 ```
+
+**sigrok lanes** (v3) run a decoder from libsigrokdecode, which Ripple
+loads with `dlopen` on first use (`libsigrokdecode.so.4`, 0.5 or 0.6;
+`RIPPLE_SRD_LIB` may name another path). A sigrok lane sends no
+`Annotations` section: the frontend asks for a decode of the record on
+screen with `sigrok_decode` whenever the lane's settings or
+`Status.recordSeq` change, one request at a time. Logic levels come from
+the lane's thresholds with 2 codes of hysteresis. A decode trigger on a
+sigrok lane never fires.
+
+The single-line protocols (v3) work from pulse widths or a bit clock:
+
+- **1-Wire** (standard speed): a low pulse ≥ 380 µs is a reset; a 50–300 µs
+  low within 80 µs of it is the presence pulse; other slots are 1 when
+  shorter than 30 µs. Bytes are LSB first.
+- **WS2812:** high pulses longer than 0.6 µs are 1s; 24 bits per LED in
+  G, R, B order are reported as `0xRRGGBB`; a low gap over 50 µs is a reset.
+- **NEC IR:** 9 ms leader, 4.5 ms space, 32 bits LSB first (pulse-distance),
+  timings ±30 %. A 9 ms + 2.25 ms leader is a repeat code. An address whose
+  inverse does not match is extended NEC (16-bit address).
+- **PWM:** one annotation per period, active edge to active edge.
+- **CAN:** classic 2.0A/B at a set bit rate, sampled at 60 % of the bit
+  and resynchronised on every edge; stuff bits are removed and the CRC-15
+  is checked. Extended IDs come as the 11-bit base and the 18-bit rest.
 
 The 6022BE has two channels, so SPI decodes clock plus one data line and
 has no chip select: a word starts at the first clock edge after an idle
@@ -292,15 +343,32 @@ gap of at least `gap` seconds (default 10 µs).
 | UART | 0 data (byte), 1 framing error (byte as read), 2 parity error (byte), 3 break |
 | I²C | 10 start, 11 repeated start, 12 stop, 13 address (`addr7 << 1 \| rw`), 14 data (byte), 15 ACK, 16 NACK |
 | SPI | 20 data (word), 21 incomplete word (bits read so far) |
+| 1-Wire | 30 reset, 31 presence, 32 data (byte) |
+| WS2812 | 40 LED (`0xRRGGBB`), 41 reset |
+| NEC IR | 50 address (8 or 16 bits), 51 command, 52 repeat, 53 command whose inverse did not match (command) |
+| PWM | 60 period (duty cycle in 0.01 %) |
+| CAN | 70 ID (11-bit base), 71 extended ID (low 18 bits), 72 DLC (bit 8 = remote frame), 73 data, 74 CRC ok (CRC), 75 CRC error (CRC as received), 76 ACK, 77 no ACK, 78 stuff error |
 
-Codes 1, 2, 3, 16 and 21 count as errors for `decode` triggers.
+Codes 1, 2, 3, 16, 21, 53, 75, 77 and 78 count as errors for `decode`
+triggers. Codes 0, 13, 14, 20, 32, 40, 50, 51, 70, 71 and 73 carry a value
+that `match: "value"` compares.
 
 ```ts
 interface AnalysisSettings {
   histogram: { enabled: boolean; source: 0 | 1 | 2; bins: number };              // 16..1024
+  jitter: { enabled: boolean; source: 0 | 1 | 2; bins: number };                 // v3, 16..1024: section 9
   eye:       { enabled: boolean; source: 0 | 1; bitRate: number | null };        // null = auto
   mask:      { enabled: boolean; source: 0 | 1; reference: 0 | 1 | 2 | 3;
                toleranceX: number; toleranceY: number; stopOnFail: boolean };   // divisions
+  curve: CurveSettings;                                                          // v3
+}
+type CurveDrive = "calibration" | "sound" | "external";
+interface CurveSettings {
+  enabled: boolean;
+  ohms: number;        // series resistor, 1 Ω – 10 MΩ (default 1000)
+  drive: CurveDrive;   // default "calibration"
+  toneHz: number;      // sound-card drive, 20 Hz – 20 kHz (default 100)
+  toneLevel: number;   // sound-card drive, 0–1 of full scale (default 0.5)
 }
 ```
 
@@ -316,6 +384,14 @@ interface AnalysisSettings {
 - **Mask:** the envelope is the reference trace ± `toleranceY` divisions,
   widened by ± `toleranceX` divisions, sent as a Trace on channel 10.
   `stopOnFail` stops acquisition on the first failing record.
+- **Component tester** (v3, `analysis.curve.enabled`): CH1 is across the
+  part, CH2 on the drive side of the series resistor. The XY section
+  (5) then carries `[CH1, CH2 − CH1]` pairs instead of `[CH1, CH2]`: the
+  part's voltage against the resistor's, which is its current × `ohms`.
+  The XY section is sent whenever the tester is on, even if
+  `display.xy` is off. `Status.curve` says what the trace looks like.
+  The UI turns on XY, both channels at offset 0 and a CH2 trigger with
+  the tester; with the `sound` drive it plays the sine with `curve_tone`.
 - **ETS** (`acquisition.mode = "ets"`): for repetitive signals only;
   records are interleaved by their sub-sample trigger phase to an
   effective rate of `sampleRate × etsFactor` (2–64, default 10), reported
@@ -324,6 +400,13 @@ interface AnalysisSettings {
 New measurement kinds: `power` (W, `mean(v1 · v2)` with CH2 read as a
 current at 1 V/A; channel ignored), `overshoot` and `preshoot` (%),
 `thd` (%), `snr` and `sinad` (dB), `enob` (bits).
+
+v3 kinds: `settle` (s, 2 % settling time after each edge, from its 50 %
+crossing; only edges that then stay settled for a tenth of the time to
+the next edge count), `ringfreq` (Hz, from the crossings of the final
+level while settling; none if the edge does not ring), `jitter` (s, RMS
+of single periods between rising mid-level crossings) and `jitterpp`
+(s, longest − shortest period).
 
 ### Status additions
 
@@ -334,8 +417,17 @@ interface Status {
   eye: { bitRate: number; ui: number } | null;              // recovered clock
   logger: { path: string; bytes: number; samples: number; seconds: number } | null;
   bode: { running: boolean; progress: number; points: BodePoint[]; error: string | null } | null;
+  curve: CurveStatus | null;                                 // v3, while the tester is on
 }
 interface BodePoint { freq: number; gainDb: number; phaseDeg: number }
+type CurvePart = "open" | "short" | "resistor" | "capacitor" | "diode" | "unknown";
+interface CurveStatus {
+  part: CurvePart;
+  value: number | null;  // Ω, F, or the diode's forward voltage at its peak current (negative = conducts backwards)
+  at: number | null;     // diode: that peak current, A
+  vPp: number;           // peak-to-peak volts across the part
+  iPp: number;           // peak-to-peak amperes through it
+}
 ```
 
 New badge codes: `ets`, `mask-fail`, `logger`, `decode-error`.
@@ -354,6 +446,129 @@ New badge codes: `ets`, `mask-fail`, `logger`, `decode-error`.
 | `list_audio_outputs` | — | `string[]` | Sound-card outputs for the Bode plot; the first is the default |
 | `bode_start` | `{ startHz, stopHz, points, amplitude, device: string \| null }` | `void` | amplitude 0–1 of the sound card's full scale; progress in `Status.bode` |
 | `bode_stop` | — | `void` | |
+| `sigrok_status` | — | `SigrokStatus` | v3. Loads libsigrokdecode on the first call |
+| `sigrok_decode` | `{ lane: 0 \| 1 }` | `SigrokDecoded` | v3. The lane's sigrok decoder over the whole record on screen; at most 20 000 items |
+| `save_report` | `{ html: string, path: string \| null }` | `string` | v3. Writes a report the UI built; must start with `<!DOCTYPE html>`. null = `~/Documents/Ripple/ripple_report_<timestamp>.html` |
+
+```ts
+interface SigrokStatus {
+  available: boolean; version: string | null;
+  error: string | null;                       // why not, with the install command
+  decoders: { id: string; name: string; longname: string; desc: string;
+              inputs: string[]; outputs: string[];          // "logic" = reads channels; others stack
+              channels: { id: string; name: string; desc: string }[];
+              optionalChannels: { id: string; name: string; desc: string }[];
+              options: { id: string; desc: string; default: number | string; values: (number | string)[] }[];
+              rows: { id: string; desc: string }[] }[];
+}
+interface SigrokDecoded {
+  seq: number;                                 // Status.recordSeq of the decoded record
+  rows: { decoder: 0 | 1; id: string; desc: string }[];   // 1 = the stacked decoder
+  items: { t0: number; t1: number; row: number; texts: string[]; error: boolean }[];  // seconds from the trigger, longest text first
+  truncated: boolean;
+}
+```
+
+### Interchange exports (v3)
+
+Both formats hold every stored channel twice: as analog volts at the
+probe tip (`CH1`, `CH2`) and as a logic signal (`D1`, `D2`) cut midway
+between the channel's 2nd and 98th percentile codes, with 2 codes of
+hysteresis. A channel with less than 8 codes between those levels is
+cut at code 144 (just above 0 V), so a flat line reads steadily 0 or 1.
+
+- **`.sr`**: sigrok session format 2, a ZIP of stored entries: `version`
+  (`2`), `metadata` (INI: `samplerate`, `total probes`, `probe1..`,
+  `total analog`, `analog3..`, `unitsize=1`, `capturefile=logic-1`),
+  `logic-1-1` (one byte per sample, bit k = `D(k+1)`) and
+  `analog-1-<n>-1` (float32 little-endian volts). Opens in PulseView and
+  `sigrok-cli -i`. Limited to 4 GiB (no ZIP64).
+- **`.vcd`**: `$var real 64` for the analog channels and `$var wire 1`
+  for the logic ones, changes only. The timescale is the coarsest of
+  100 ms … 1 ps that divides the sample period exactly (1 µs at 1 MS/s),
+  else 1 ps with rounded times. Time 0 is the first sample; the trigger
+  time and the capture note are in the `$comment`.
+
+### Report (v3)
+
+The UI builds the report (`app/ui/src/state/report.ts`) and saves it
+with `save_report`: one HTML file with no external resources: the
+waveform as a PNG data URL (light theme unless asked otherwise), notes,
+the measurements (with mean, min, max, σ and count when statistics are
+on), the setup, and the settings that differ from the defaults. A print
+stylesheet sets A4 and keeps figures, tables and rows whole; the file's
+own "Print / PDF" button is hidden on paper.
+
+### Remote control and event actions (v3)
+
+Both are set up from the UI only, with the commands below, and kept in
+`~/.config/ripple/automation.toml`, not in `Settings`: a remote client
+can change the scope, but it cannot turn on running a command.
+
+| Command | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `get_automation` | — | `AutomationState` | |
+| `set_remote` | `{ remote: RemoteConfig }` | `AutomationState` | Starts, stops or moves the server; a port in use shows in `remoteError` |
+| `set_actions` | `{ actions: ActionsConfig }` | `AutomationState` | `minInterval` is clamped to ≥ 0.5 s |
+
+```ts
+interface RemoteConfig { enabled: boolean; port: number }            // default off, 5025
+type ActionEvent = "trigger" | "mask-fail";
+interface ActionsConfig {
+  enabled: boolean; on: ActionEvent;
+  save: boolean;          // record to ~/Documents/Ripple/ripple_<event>_<timestamp>.ripple, tagged "action"
+  beep: boolean;          // the UI beeps
+  runCommand: boolean;    // default false
+  command: string;        // sh -c, with RIPPLE_EVENT and RIPPLE_FILE set; skipped while the last run is still going
+  minInterval: number;    // seconds between actions; events in between are dropped
+}
+interface AutomationState { remote: RemoteConfig; actions: ActionsConfig;
+  listening: string | null; clients: number; remoteError: string | null;
+  fired: number; lastError: string | null }
+type AppEvent =
+  | { kind: "settings"; settings: Settings }   // a remote client changed them; the UI shows them
+  | { kind: "action"; event: ActionEvent; beep: boolean; saved: string | null; command: boolean; error: string | null };
+```
+
+A trigger event is a new record that a trigger made: one shown while
+the state is `triggered`, or the single shot the engine pauses on.
+Records from Auto without a trigger, roll mode and history browsing are
+not events. A mask failure is any rise in `Status.mask.failed`.
+
+#### Remote commands
+
+The server listens on 127.0.0.1 only (`ripple-cli serve` runs it
+without a window). One command per line. Headers are case-insensitive
+and take the short or the long form; the leading colon is optional. A
+query always gets one reply line, or `ERR <code>,"<message>"` if it
+failed. A command without `?` sends no reply; its error queues for
+`SYSTem:ERRor?` (`0,"No error"` when empty; at most 16 are kept).
+Numbers come back in NR3 form (`5.000000E-1`); `9.91E37` means "cannot
+be measured".
+
+| Header | Form | Meaning |
+| --- | --- | --- |
+| `*IDN?` | query | `Ripple,<model>,<serial>,<version>` |
+| `*OPC?` | query | `1` |
+| `*RST`, `*CLS` | command | Default settings; clear the error queue |
+| `:RUN`, `:STOP`, `:SINGle`, `:AUToscale` (`:AUTOSET`) | command | Run control and autoset |
+| `:TRIGger:STATus?` | query | Run state in capitals, e.g. `TRIGGERED`, `PAUSED` (a held single shot) |
+| `:ACQuire:SRATe?`, `:ACQuire:POINts?` | query | Sample rate; samples per channel (the expected length before the first record) |
+| `:ACQuire:COUNt?` | query | `Status.recordSeq`: 0 until the first record, then changes with every record shown |
+| `:CHANnel<n>:SCALe`, `:OFFSet`, `:COUPling DC\|AC`, `:PROBe`, `:DISPlay ON\|OFF`, `:INVert ON\|OFF` | both | `channels[n-1]` |
+| `:TIMebase:SCALe`, `:TIMebase:DELay` (`:POSition`) | both | `timebase` |
+| `:TRIGger:MODE AUTO\|NORMal\|SINGle`, `:SOURce CHAN1\|CHAN2`, `:LEVel`, `:SLOPe POS\|NEG`, `:POSition` | both | `trigger`; `:TRIGger:EDGE:…` works too |
+| `:SETTings? [path]` | query | All settings as JSON, or one value by dotted path (`channels.0.voltsPerDiv`) |
+| `:SETTings <path> <json>` / `:SETTings {…}` | command | One value (a bare word is a string) or all settings; normalised like `apply_settings` |
+| `:MEASure? <kind>[,CHAN<n>]` | query | A measurement kind from "Measurements" over the whole record on screen; phase, delay and power compare with the other channel |
+| `:WAVeform:PREamble?` | query | JSON `{ channels, points, rate, dt, triggerIndex, t0, format: "float32le", units: "V" }`; `t0` is the first sample's time from the trigger |
+| `:WAVeform:DATA? [CHAN<n>]` | query | IEEE 488.2 block `#<digits><length>` of float32 LE volts at the probe tip, then a newline |
+
+Changes made remotely reach the UI as a `settings` event and can be
+undone there. `python/ripple_remote.py` wraps all of this (standard
+library only); `python/tests` runs it against `ripple-cli serve --demo`.
+
+`error` marks annotation classes whose id contains "err" or "warn".
 
 `CaptureInfo` gains `thumbnail: { min: number[]; max: number[] }[]`: one
 entry per channel in the file, 160 columns of raw ADC codes (0–255, 128 =
@@ -365,3 +580,36 @@ input **and** CH1, and the device's output to CH2. Gain is
 fit at each frequency, so the sound card's own level and latency cancel.
 Frequencies are log-spaced; the useful range is about 20 Hz to 0.4 × the
 sound card's sample rate.
+
+### Component tester (v3)
+
+| Command | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `curve_tone` | `{ on: boolean, freq: number, level: number, device: string \| null }` | `void` | Starts, retunes or stops the sound-card sine; `level` 0–1; `device` null = default output |
+| `curve_demo` | `{ part: DemoPart \| null }` | `string` | Demo source only: puts a part on the simulator's tester, driven as `analysis.curve` says; returns its name. `null` restores the demo signals |
+
+```ts
+type DemoPart = "resistor" | "diode" | "capacitor" | "open" | "short";
+```
+
+The demo parts are a 2.2 kΩ resistor, a silicon diode, a 1 µF capacitor
+(100 nF with the calibration drive), nothing and a short, behind
+`analysis.curve.ohms`, with the calibration output's 0–2 V square or a
+2 V-peak sine at `toneHz` for the other drives.
+
+### Measurement table (v3)
+
+`Settings.measureTable` switches CH1, CH2 and Math into a table of every
+single-channel measurement, separate from the eight `measurements` slots.
+For each source switched on, in CH1, CH2, Math order, `Status.measureTable`
+carries one `MeasurementValue` per kind in this order:
+
+`vpp vmax vmin vmean vrms vamp vtop vbase freq period duty pwidth nwidth
+rise fall overshoot preshoot`
+
+With CH1 and CH2 both in the table and both enabled, `delay` and `phase`
+of CH2 relative to CH1 follow, on channel 0. The table uses the same gate
+(`measureGate`) and rate (10 Hz) as the slots, keeps no statistics, and a
+source that is off (or Math while `math.enabled` is false) still has its
+entries, with `value: null`. The frontend mirrors the kind list as
+`TABLE_KINDS`.

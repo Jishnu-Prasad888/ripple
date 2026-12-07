@@ -38,6 +38,7 @@ describe("changed settings", () => {
 
   it("labels top-level fields", () => {
     expect(changeLabel("measureStats")).toBe("Measurements · statistics");
+    expect(changeLabel("measureTable.2")).toBe("Measurement table · Math");
     expect(changeLabel("decoders.1.uart.baud")).toBe("Decoder lane 2 · uart · baud");
   });
 });

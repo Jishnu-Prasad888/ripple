@@ -3395,6 +3395,8 @@ dependencies = [
  "clap",
  "hantek-usb",
  "ripple-core",
+ "ripple-engine",
+ "ripple-sim",
  "tracing",
  "tracing-subscriber",
 ]
@@ -3427,6 +3429,7 @@ name = "ripple-engine"
 version = "0.0.1"
 dependencies = [
  "crossbeam-channel",
+ "libloading",
  "ripple-core",
  "ripple-dsp",
  "ripple-file",
@@ -3442,6 +3445,7 @@ dependencies = [
 name = "ripple-file"
 version = "0.0.1"
 dependencies = [
+ "crc32fast",
  "csv",
  "hound",
  "npyz",

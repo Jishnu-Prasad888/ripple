@@ -1,11 +1,12 @@
 //! Application state shared by the Tauri commands.
 
+use crate::automation::{AppEvent, Automation, Shared};
 use crate::paths;
 use ripple_core::calibration::Calibration;
 use ripple_core::device::Device;
 use ripple_engine::{Engine, Settings, Sink, Status};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use tauri::ipc::{Channel, Response};
 
@@ -23,11 +24,16 @@ pub enum SourceMode {
 pub struct Channels {
     pub frames: Channel<Response>,
     pub status: Channel<Status>,
+    /// v3: settings changed remotely, event actions.
+    pub events: Channel<AppEvent>,
 }
 
-/// Forwards engine output to the frontend's IPC channels.
+/// Forwards engine output to the frontend's IPC channels, and keeps the
+/// latest status for remote control and event actions.
 struct TauriSink {
     channels: Arc<Mutex<Option<Channels>>>,
+    latest: Arc<Mutex<Option<Status>>>,
+    automation: Arc<OnceLock<Arc<Automation>>>,
 }
 
 impl Sink for TauriSink {
@@ -44,6 +50,10 @@ impl Sink for TauriSink {
                 let _ = c.status.send(status.clone());
             }
         }
+        *lock(&self.latest) = Some(status.clone());
+        if let Some(a) = self.automation.get() {
+            a.status(status);
+        }
     }
 }
 
@@ -54,6 +64,9 @@ pub struct AppState {
     settings_dirty: Arc<AtomicBool>,
     pub source: Arc<Mutex<SourceMode>>,
     pub serial: Arc<Mutex<Option<String>>>,
+    pub automation: Arc<Automation>,
+    /// The component tester's sound-card drive, while it plays.
+    pub tone: Arc<Mutex<Option<crate::audio::SoundCardTone>>>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -66,8 +79,18 @@ pub fn open_hardware() -> Result<Box<dyn Device>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Remote control of the newest simulator, for the component tester's
+/// demo parts.
+static DEMO: Mutex<Option<ripple_sim::SimHandle>> = Mutex::new(None);
+
 pub fn open_demo() -> Box<dyn Device> {
-    Box::new(ripple_sim::Simulator::new())
+    let sim = ripple_sim::Simulator::new();
+    *lock(&DEMO) = Some(sim.handle());
+    Box::new(sim)
+}
+
+pub fn demo_handle() -> Option<ripple_sim::SimHandle> {
+    lock(&DEMO).clone()
 }
 
 pub fn load_calibration(serial: &str) -> Option<Calibration> {
@@ -112,18 +135,36 @@ impl AppState {
         };
         let settings = load_settings();
         let channels = Arc::new(Mutex::new(None));
+        let latest = Arc::new(Mutex::new(None));
+        let slot = Arc::new(OnceLock::new());
         let sink = TauriSink {
             channels: channels.clone(),
+            latest: latest.clone(),
+            automation: slot.clone(),
         };
-        let engine = Engine::start(device, settings.clone(), file_cal, Box::new(sink))
-            .map_err(|e| e.to_string())?;
+        let engine = Arc::new(
+            Engine::start(device, settings.clone(), file_cal, Box::new(sink))
+                .map_err(|e| e.to_string())?,
+        );
+        let settings = Arc::new(Mutex::new(settings));
+        let settings_dirty = Arc::new(AtomicBool::new(false));
+        let automation = Automation::start(Shared {
+            engine: engine.clone(),
+            settings: settings.clone(),
+            settings_dirty: settings_dirty.clone(),
+            channels: channels.clone(),
+            status: latest,
+        });
+        let _ = slot.set(automation.clone());
         let state = AppState {
-            engine: Arc::new(engine),
+            engine,
             channels,
-            settings: Arc::new(Mutex::new(settings)),
-            settings_dirty: Arc::new(AtomicBool::new(false)),
+            settings,
+            settings_dirty,
             source: Arc::new(Mutex::new(mode)),
             serial: Arc::new(Mutex::new(serial)),
+            automation,
+            tone: Arc::new(Mutex::new(None)),
         };
         state.spawn_settings_saver();
         state.spawn_hotplug_watcher();

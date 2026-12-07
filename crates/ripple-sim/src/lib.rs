@@ -15,11 +15,12 @@
 //! # let _ = n; Ok(()) }
 //! ```
 
+pub mod curve;
 mod pacer;
 mod replay;
 mod signal;
 mod sim;
 
 pub use replay::{FileReplay, ReplayOptions};
-pub use signal::{Signal, Waveform};
+pub use signal::{Signal, TABLE_LEN, Waveform};
 pub use sim::{CalError, SimCommand, SimHandle, SimOptions, Simulator};

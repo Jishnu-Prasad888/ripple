@@ -6,13 +6,19 @@ import { createBackend } from "./ipc/backend";
 import { App } from "./state/app";
 import { buildSvg } from "./render/svg";
 import { buildActions, installKeyboard, type UiHooks } from "./ui/actions";
+import { JitterSheet, SpectrogramSheet, TrendSheet } from "./ui/analysissheets";
 import { BodeSheet } from "./ui/bode";
 import { CalibrationWizard } from "./ui/calibration";
 import { ChangeSheet } from "./ui/changesheet";
+import { ReportSheet } from "./ui/reportsheet";
+import { AutomationSheet } from "./ui/automationsheet";
+import { CurveTone } from "./state/curvetone";
+import { SearchSheet } from "./ui/searchsheet";
 import { DecodeTable } from "./ui/decodetable";
 import { h } from "./ui/dom";
 import { CapturesBrowser, exportFlow, openCaptureFlow, SavePanel } from "./ui/files";
 import { MeasureStrip } from "./ui/measstrip";
+import { MeasureTable } from "./ui/measuretable";
 import { closeNumberEditor } from "./ui/numedit";
 import { CommandPalette, ShortcutSheet } from "./ui/palette";
 import { ControlPanel } from "./ui/panel";
@@ -45,6 +51,16 @@ async function main(): Promise<void> {
   const logger = new LoggerSheet(app);
   const setups = new SetupsSheet(app);
   const changes = new ChangeSheet(app);
+  const jitter = new JitterSheet(app);
+  const trend = new TrendSheet(app);
+  const spectrogram = new SpectrogramSheet(app);
+  const search = new SearchSheet(app);
+  const automation = new AutomationSheet(app);
+  new CurveTone(app);
+  const report = new ReportSheet(app, () => {
+    const r = scope.el.getBoundingClientRect();
+    return { width: r.width, height: r.height };
+  });
   let panel: ControlPanel | null = null;
 
   const buildSvgNow = () => {
@@ -83,6 +99,13 @@ async function main(): Promise<void> {
     openSetups: (focusName) => (setups.isOpen && !focusName ? setups.toggle() : void setups.open(!!focusName)),
     revealSection: (id) => panel?.reveal(id),
     openChanges: () => changes.toggle(),
+    openReport: () => report.toggle(),
+    openAutomation: () => automation.toggle(),
+    openJitter: () => jitter.toggle(),
+    openTrend: () => trend.toggle(),
+    openSpectrogram: () => spectrogram.toggle(),
+    openSearch: () => search.toggle(),
+    searchStep: (dir) => search.step(dir),
   };
   const actions = buildActions(app, hooks);
   const byId = new Map(actions.map((a) => [a.id, a]));
@@ -93,8 +116,9 @@ async function main(): Promise<void> {
   const status = new StatusBar(app, act);
   panel = new ControlPanel(app, act);
   const strip = new MeasureStrip(app);
+  const table = new MeasureTable(app);
   scope.onReveal = (id) => panel?.reveal(id);
-  root.append(h("div", { class: "shell" }, status.el, h("main", { class: "stage" }, scope.el, strip.el), panel.el));
+  root.append(h("div", { class: "shell" }, status.el, h("main", { class: "stage" }, scope.el, table.el, strip.el), panel.el));
   installKeyboard(actions, hooks);
 
   // Draw text only once the bundled faces are ready, so canvas readouts use them.
