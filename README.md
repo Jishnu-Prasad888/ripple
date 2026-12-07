@@ -13,6 +13,19 @@ Rust core, Tauri 2 shell, and a WebGL2 waveform renderer.
   them with every feature working; export CSV, NumPy and WAV; 2× PNG
   screenshots to file or clipboard.
 
+![Ripple showing a sine on CH1 and a square on CH2, with the measurement table for both channels below the waveform](docs/images/overview.png)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![FFT of a 1 kHz sine with peak markers below the time-domain traces](docs/images/fft.png) | ![UART decoding on CH1, with decoded bytes along the bottom and the Decode panel open](docs/images/decode.png) |
+| **FFT** with peak markers | **Protocol decoding** (UART shown) |
+| ![Component tester drawing a diode's I-V curve in XY mode](docs/images/component-tester.png) | ![Measure panel with the measurement table switched on for CH1 and CH2](docs/images/measure.png) |
+| **Component tester**: a diode's I–V curve | **Measurements**: the table and the Measure panel |
+
+Screenshots are from the built-in demo (`--demo`), which uses simulated signals.
+
 ## Install the udev rule (once)
 
 So the scope works without root:
