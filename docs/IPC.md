@@ -163,6 +163,8 @@ interface Settings {
           a: 0 | 1; b: 0 | 1; cutoffHz: number; voltsPerDiv: number; offset: number };
   measurements: { kind: MeasureKind; channel: 0 | 1 | 2 }[];   // up to 8
   measureStats: boolean;
+  measureGate: { mode: "screen" | "cursors" | "zoom";   // v3; default "screen"
+                 t0: number; t1: number };              // s from trigger, ±1e4, for "cursors"
   calOutputHz: number;            // 32..100000
   theme: "dark" | "light";        // frontend only
 }

@@ -39,6 +39,10 @@ export interface Toast {
   level: "info" | "ok" | "warn" | "error";
 }
 
+/** Changes closer together than this form one undo step. */
+const UNDO_COALESCE_MS = 600;
+const UNDO_LIMIT = 100;
+
 export class App {
   settings: Settings = defaultSettings();
   status: Status = emptyStatus();
@@ -145,8 +149,14 @@ export class App {
     this.emit("status");
   }
 
-  /** Change settings optimistically and send them to the backend. */
-  update(mut: (s: Settings) => void): void {
+  /**
+   * Change settings optimistically and send them to the backend. Each change
+   * is undoable (Ctrl+Z); changes within UNDO_COALESCE_MS of each other (a
+   * wheel spin, a drag) form one step. `undoable: false` for layout-only
+   * changes such as the plot width.
+   */
+  update(mut: (s: Settings) => void, opts: { undoable?: boolean } = {}): void {
+    if (opts.undoable !== false) this.remember();
     mut(this.settings);
     this.extras.prune(this.settings);
     this.localRev++;
@@ -193,8 +203,55 @@ export class App {
     }
   }
 
-  /** Replace settings wholesale with a backend result (autoset). */
+  private past: Settings[] = [];
+  private future: Settings[] = [];
+  private lastChangeAt = -Infinity;
+
+  /** Snapshot the settings before a change, unless it continues the last one. */
+  private remember(): void {
+    const now = performance.now();
+    if (now - this.lastChangeAt > UNDO_COALESCE_MS) {
+      this.past.push(cloneSettings(this.settings));
+      if (this.past.length > UNDO_LIMIT) this.past.shift();
+      this.future = [];
+    }
+    this.lastChangeAt = now;
+  }
+
+  get canUndo(): boolean {
+    return this.past.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.future.length > 0;
+  }
+
+  /** Step back to the settings before the last change. */
+  undo(): boolean {
+    return this.travel(this.past, this.future);
+  }
+
+  /** Re-apply a change undone with undo(). */
+  redo(): boolean {
+    return this.travel(this.future, this.past);
+  }
+
+  private travel(from: Settings[], to: Settings[]): boolean {
+    const next = from.pop();
+    if (!next) return false;
+    to.push(cloneSettings(this.settings));
+    // The plot width and theme belong to the window, not the history.
+    next.display.columns = this.settings.display.columns;
+    next.theme = this.settings.theme;
+    this.lastChangeAt = -Infinity;
+    this.update((s) => Object.assign(s, next), { undoable: false });
+    return true;
+  }
+
+  /** Replace settings wholesale with a backend result (autoset). Undoable. */
   replaceSettings(raw: Settings): void {
+    this.lastChangeAt = -Infinity;
+    this.remember();
     const s = withDefaults(raw);
     s.theme = this.settings.theme;
     s.display.columns = this.settings.display.columns;
@@ -205,7 +262,7 @@ export class App {
 
   setColumns(cols: number): void {
     if (cols === this.settings.display.columns || cols < 16) return;
-    this.update((s) => (s.display.columns = cols));
+    this.update((s) => (s.display.columns = cols), { undoable: false });
   }
 
   setTheme(theme: Theme, send = true): void {
@@ -219,6 +276,18 @@ export class App {
 
   updateView(mut: (v: ViewState) => void): void {
     mut(this.view);
+    // Measurements gated to the cursors follow the time cursors.
+    const g = this.settings.measureGate;
+    const [t0, t1] = this.view.cursors.t;
+    if (g.mode === "cursors" && (g.t0 !== t0 || g.t1 !== t1)) {
+      this.update(
+        (s) => {
+          s.measureGate.t0 = t0;
+          s.measureGate.t1 = t1;
+        },
+        { undoable: false },
+      );
+    }
     savePref("panelOpen", this.view.panelOpen);
     savePref("collapsed", this.view.collapsed);
     savePref("panelTab", this.view.panelTab);

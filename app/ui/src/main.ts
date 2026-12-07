@@ -8,6 +8,7 @@ import { buildSvg } from "./render/svg";
 import { buildActions, installKeyboard, type UiHooks } from "./ui/actions";
 import { BodeSheet } from "./ui/bode";
 import { CalibrationWizard } from "./ui/calibration";
+import { ChangeSheet } from "./ui/changesheet";
 import { DecodeTable } from "./ui/decodetable";
 import { h } from "./ui/dom";
 import { CapturesBrowser, exportFlow, openCaptureFlow, SavePanel } from "./ui/files";
@@ -43,6 +44,7 @@ async function main(): Promise<void> {
   const probeComp = new ProbeCompSheet(app);
   const logger = new LoggerSheet(app);
   const setups = new SetupsSheet(app);
+  const changes = new ChangeSheet(app);
   let panel: ControlPanel | null = null;
 
   const buildSvgNow = () => {
@@ -80,6 +82,7 @@ async function main(): Promise<void> {
     toggleLogger: () => void logger.toggleRun(),
     openSetups: (focusName) => (setups.isOpen && !focusName ? setups.toggle() : void setups.open(!!focusName)),
     revealSection: (id) => panel?.reveal(id),
+    openChanges: () => changes.toggle(),
   };
   const actions = buildActions(app, hooks);
   const byId = new Map(actions.map((a) => [a.id, a]));

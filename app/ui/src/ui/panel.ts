@@ -13,7 +13,8 @@ import { h, icon, ICONS, setAttr, setText, toggleClass } from "./dom";
 
 /** Panel pages, in rail order; each holds one or more sections. */
 export const PANEL_TABS = [
-  { id: "vertical", title: "Vertical", icon: ICONS.vertical, sections: ["channels", "math", "refs"] },
+  { id: "vertical", title: "Vertical", icon: ICONS.vertical, sections: ["channels"] },
+  { id: "math", title: "Math", icon: ICONS.sigma, sections: ["math", "refs"] },
   { id: "horizontal", title: "Horizontal", icon: ICONS.horizontal, sections: ["timebase"] },
   { id: "trigger", title: "Trigger", icon: ICONS.trigger, sections: ["trigger"] },
   { id: "measure", title: "Measure", icon: ICONS.measure, sections: ["measure"] },
@@ -184,6 +185,7 @@ export class ControlPanel {
         item("logger", "Data logger", ICONS.rec, "Record measurements over time"),
         item("captures", "Captures", ICONS.folder, "Browse saved .ripple captures"),
         item("setups", "Setups", ICONS.layers, "Save and recall instrument settings"),
+        item("changes", "Changed settings", ICONS.history, "What differs from the defaults, with reset"),
         item("help", "Keyboard shortcuts", ICONS.keyboard, "Every action and its key"),
       ),
     );
@@ -472,7 +474,33 @@ export class ControlPanel {
       if (ms.length === 0) list.append(h("li", { class: "meas-empty" }, "No measurements. Pick one below."));
     });
     syncNote();
-    return h("div", { class: "ctl-list" }, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el);
+    const gate = this.add(
+      segmented(
+        "Measure over",
+        [
+          { value: "screen", label: "Screen", title: "The whole visible record" },
+          { value: "cursors", label: "Cursors", title: "Between the two time cursors" },
+          { value: "zoom", label: "Zoom", title: "Inside the zoom window" },
+        ],
+        () => app.settings.measureGate.mode,
+        (v) => this.act(`gate-${v}`)?.run(),
+      ),
+    );
+    const gateNote = h("p", { class: "ctl-note" });
+    this.dynamic.push(() => {
+      const g = app.settings.measureGate;
+      const text =
+        g.mode === "cursors"
+          ? `Between the time cursors: ${formatSI(Math.abs(g.t1 - g.t0), "s", { sig: 3 })} wide. Drag them to move the gate.`
+          : g.mode === "zoom"
+            ? app.settings.display.zoom.enabled
+              ? "Inside the zoom window. Move it to measure another part."
+              : "The zoom window is off, so the whole screen is measured."
+            : "";
+      setText(gateNote, text);
+      gateNote.hidden = !text;
+    });
+    return h("div", { class: "ctl-list" }, list, h("div", { class: "meas-add" }, kindSel, chSel, addBtn), kindNote, full, stats.el, gate.el, gateNote);
   }
 
   private display(): HTMLElement {
