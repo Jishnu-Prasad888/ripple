@@ -14,10 +14,9 @@ use tauri::ipc::{Channel, Response};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceMode {
     Hardware,
-    /// The user asked for the simulator.
-    Demo,
-    /// No scope was found; the simulator runs until one is plugged in.
-    DemoFallback,
+    /// No scope found: the engine idles on `NoDevice` and the hotplug
+    /// watcher looks for one every two seconds.
+    None,
     File(String),
 }
 
@@ -64,6 +63,12 @@ pub struct AppState {
     settings_dirty: Arc<AtomicBool>,
     pub source: Arc<Mutex<SourceMode>>,
     pub serial: Arc<Mutex<Option<String>>>,
+    /// Why the last attempt to open the scope failed, for the "No scope"
+    /// dialog. Cleared once a scope opens.
+    pub last_error: Arc<Mutex<Option<String>>>,
+    /// Held while opening a scope, so the hotplug watcher and a manual
+    /// connect never open it at the same time.
+    pub connecting: Arc<Mutex<()>>,
     pub automation: Arc<Automation>,
     /// The component tester's sound-card drive, while it plays.
     pub tone: Arc<Mutex<Option<crate::audio::SoundCardTone>>>,
@@ -79,18 +84,9 @@ pub fn open_hardware() -> Result<Box<dyn Device>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Remote control of the newest simulator, for the component tester's
-/// demo parts.
-static DEMO: Mutex<Option<ripple_sim::SimHandle>> = Mutex::new(None);
-
-pub fn open_demo() -> Box<dyn Device> {
-    let sim = ripple_sim::Simulator::new();
-    *lock(&DEMO) = Some(sim.handle());
-    Box::new(sim)
-}
-
-pub fn demo_handle() -> Option<ripple_sim::SimHandle> {
-    lock(&DEMO).clone()
+/// The stand-in while no scope is connected.
+pub fn open_none() -> Box<dyn Device> {
+    Box::new(ripple_core::NoDevice::new())
 }
 
 pub fn load_calibration(serial: &str) -> Option<Calibration> {
@@ -116,16 +112,14 @@ fn load_settings() -> Settings {
 }
 
 impl AppState {
-    pub fn start(demo: bool) -> Result<AppState, String> {
-        let (device, mode) = if demo {
-            (open_demo(), SourceMode::Demo)
-        } else {
-            match open_hardware() {
-                Ok(d) => (d, SourceMode::Hardware),
-                Err(e) => {
-                    tracing::info!("no scope ({e}); starting the demo signals");
-                    (open_demo(), SourceMode::DemoFallback)
-                }
+    pub fn start() -> Result<AppState, String> {
+        let mut last_error = None;
+        let (device, mode) = match open_hardware() {
+            Ok(d) => (d, SourceMode::Hardware),
+            Err(e) => {
+                tracing::info!("no scope ({e}); waiting for one");
+                last_error = Some(e);
+                (open_none(), SourceMode::None)
             }
         };
         let serial = device.info().serial.clone();
@@ -163,6 +157,8 @@ impl AppState {
             settings_dirty,
             source: Arc::new(Mutex::new(mode)),
             serial: Arc::new(Mutex::new(serial)),
+            last_error: Arc::new(Mutex::new(last_error)),
+            connecting: Arc::new(Mutex::new(())),
             automation,
             tone: Arc::new(Mutex::new(None)),
         };
@@ -207,23 +203,33 @@ impl AppState {
             });
     }
 
-    /// While running on the fallback simulator, look for the scope every two
-    /// seconds and switch to it as soon as it appears.
+    /// While no scope is connected, look for one every two seconds and
+    /// switch to it as soon as it appears.
     fn spawn_hotplug_watcher(&self) {
         let engine = self.engine.clone();
         let source = self.source.clone();
         let serial = self.serial.clone();
+        let last_error = self.last_error.clone();
+        let connecting = self.connecting.clone();
         let _ = std::thread::Builder::new()
             .name("ripple-hotplug".into())
             .spawn(move || {
                 loop {
                     std::thread::sleep(Duration::from_secs(2));
-                    if *lock(&source) != SourceMode::DemoFallback {
+                    if *lock(&source) != SourceMode::None {
                         continue;
                     }
-                    if let Ok(dev) = open_hardware() {
-                        tracing::info!("scope found; switching from demo");
-                        let _ = switch_to(&engine, dev, &serial, &source, SourceMode::Hardware);
+                    // A manual connect is under way.
+                    let Ok(_guard) = connecting.try_lock() else {
+                        continue;
+                    };
+                    match open_hardware() {
+                        Ok(dev) => {
+                            tracing::info!("scope found");
+                            *lock(&last_error) = None;
+                            let _ = switch_to(&engine, dev, &serial, &source, SourceMode::Hardware);
+                        }
+                        Err(e) => *lock(&last_error) = Some(e),
                     }
                 }
             });

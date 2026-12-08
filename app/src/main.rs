@@ -1,6 +1,6 @@
 //! Ripple: a desktop oscilloscope for the Hantek 6022BE.
 //!
-//! This crate is the Tauri shell: it picks a device, starts the engine,
+//! This crate is the Tauri shell: it finds the scope, starts the engine,
 //! persists settings and calibration, and exposes the commands in
 //! `docs/IPC.md` to the web frontend in `app/ui`.
 
@@ -22,8 +22,7 @@ fn main() {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    let demo = std::env::args().any(|a| a == "--demo");
-    let state = match AppState::start(demo) {
+    let state = match AppState::start() {
         Ok(s) => s,
         Err(e) => {
             eprintln!("ripple: could not start: {e}");
@@ -50,15 +49,15 @@ fn main() {
             commands::calibration_measure,
             commands::calibration_commit,
             commands::calibration_reset,
-            commands::connect_demo,
             commands::connect_hardware,
+            commands::list_usb_devices,
+            commands::connect_usb,
             commands::save_svg,
             commands::save_report,
             commands::get_automation,
             commands::set_remote,
             commands::set_actions,
             commands::curve_tone,
-            commands::curve_demo,
             commands::list_setups,
             commands::save_setup,
             commands::load_setup,

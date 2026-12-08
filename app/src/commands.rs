@@ -161,13 +161,16 @@ fn connect_live(state: &AppState) -> CmdResult<()> {
             &state.source,
             SourceMode::Hardware,
         ),
-        Err(_) => state::switch_to(
-            &state.engine,
-            state::open_demo(),
-            &state.serial,
-            &state.source,
-            SourceMode::DemoFallback,
-        ),
+        Err(e) => {
+            *lock(&state.last_error) = Some(e);
+            state::switch_to(
+                &state.engine,
+                state::open_none(),
+                &state.serial,
+                &state.source,
+                SourceMode::None,
+            )
+        }
     }
 }
 
@@ -342,27 +345,151 @@ pub fn calibration_reset(state: State<'_, AppState>) -> CmdResult<()> {
         .map_err(err)
 }
 
+/// Find the scope by its USB IDs and switch to it.
 #[tauri::command]
-pub fn connect_demo(state: State<'_, AppState>) -> CmdResult<()> {
-    state::switch_to(
-        &state.engine,
-        state::open_demo(),
-        &state.serial,
-        &state.source,
-        SourceMode::Demo,
-    )
+pub async fn connect_hardware(state: State<'_, AppState>) -> CmdResult<()> {
+    connect_with(&state, state::open_hardware).await
 }
 
+/// Open the device at `bus`/`address`, picked by hand in the "No scope"
+/// dialog (v3). Anything but a 6022BE running firmware 2.10 gets Ripple's
+/// firmware loaded first.
 #[tauri::command]
-pub fn connect_hardware(state: State<'_, AppState>) -> CmdResult<()> {
-    let dev = state::open_hardware()?;
-    state::switch_to(
-        &state.engine,
-        dev,
-        &state.serial,
-        &state.source,
-        SourceMode::Hardware,
-    )
+pub async fn connect_usb(state: State<'_, AppState>, bus: String, address: u8) -> CmdResult<()> {
+    connect_with(&state, move || {
+        hantek_usb::Hantek6022::open_at(&bus, address)
+            .map(|d| Box::new(d) as Box<dyn ripple_core::Device>)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Open a scope off the UI thread (a firmware upload takes seconds) and
+/// switch the engine to it; a failure is kept for the dialog.
+async fn connect_with(
+    state: &AppState,
+    open: impl FnOnce() -> CmdResult<Box<dyn ripple_core::Device>> + Send + 'static,
+) -> CmdResult<()> {
+    let engine = state.engine.clone();
+    let serial = state.serial.clone();
+    let source = state.source.clone();
+    let last_error = state.last_error.clone();
+    let connecting = state.connecting.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock(&connecting);
+        match open() {
+            Ok(dev) => {
+                *lock(&last_error) = None;
+                state::switch_to(&engine, dev, &serial, &source, SourceMode::Hardware)
+            }
+            Err(e) => {
+                *lock(&last_error) = Some(e.clone());
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(err)?
+}
+
+/// What the "No scope" dialog shows (v3).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbScan {
+    pub devices: Vec<UsbDeviceView>,
+    /// Where the udev rule is installed, if it is.
+    pub udev_rule: Option<String>,
+    /// The rule itself, for installing it from the dialog.
+    pub udev_rule_text: &'static str,
+    /// Why the last attempt to open the scope failed.
+    pub last_error: Option<String>,
+    /// True while no scope is connected and Ripple looks for one.
+    pub searching: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsbDeviceView {
+    pub bus: String,
+    pub address: u8,
+    /// "04b5:6022".
+    pub id: String,
+    pub manufacturer: Option<String>,
+    pub product: Option<String>,
+    pub serial: Option<String>,
+    /// "scope", "scope-no-firmware", "scope-other-firmware", "fx2", "hub"
+    /// or "other".
+    pub kind: &'static str,
+    pub accessible: bool,
+}
+
+fn usb_kind(d: &hantek_usb::UsbDevice) -> &'static str {
+    use hantek_usb::protocol::{ID_FIRMWARE, ID_NO_FIRMWARE};
+    match (d.id.vendor, d.id.product) {
+        _ if d.id == ID_FIRMWARE => "scope",
+        _ if d.id == ID_NO_FIRMWARE => "scope-no-firmware",
+        // sigrok's fx2lafw (OpenHantek, PulseView) re-enumerates the scope
+        // with this ID.
+        (0x1d50, 0x608e) => "scope-other-firmware",
+        // A Cypress FX2 with an empty EEPROM: a clone may show up as this.
+        (0x04b4, 0x8613) => "fx2",
+        _ if d.class == 9 => "hub",
+        _ => "other",
+    }
+}
+
+const UDEV_RULE_PATHS: [&str; 3] = [
+    "/etc/udev/rules.d/60-hantek6022.rules",
+    "/usr/lib/udev/rules.d/60-hantek6022.rules",
+    "/lib/udev/rules.d/60-hantek6022.rules",
+];
+
+/// Every USB device, with what Ripple knows about it, for picking the
+/// scope by hand (v3).
+#[tauri::command]
+pub async fn list_usb_devices(state: State<'_, AppState>) -> CmdResult<UsbScan> {
+    let searching = *lock(&state.source) == SourceMode::None;
+    let last_error = lock(&state.last_error).clone();
+    let devices = tauri::async_runtime::spawn_blocking(hantek_usb::list_usb_devices)
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    let mut devices: Vec<UsbDeviceView> = devices
+        .iter()
+        .map(|d| UsbDeviceView {
+            bus: d.bus.clone(),
+            address: d.address,
+            id: d.id.to_string(),
+            manufacturer: d.manufacturer.clone(),
+            product: d.product.clone(),
+            serial: d.serial.clone(),
+            kind: usb_kind(d),
+            accessible: d.accessible,
+        })
+        .collect();
+    // Likely scopes first, hubs last.
+    let rank = |k: &str| match k {
+        "scope" | "scope-no-firmware" | "scope-other-firmware" => 0,
+        "fx2" => 1,
+        "other" => 2,
+        _ => 3,
+    };
+    devices.sort_by(|a, b| {
+        rank(a.kind)
+            .cmp(&rank(b.kind))
+            .then_with(|| a.bus.cmp(&b.bus))
+            .then(a.address.cmp(&b.address))
+    });
+    Ok(UsbScan {
+        devices,
+        udev_rule: UDEV_RULE_PATHS
+            .iter()
+            .find(|p| std::path::Path::new(p).exists())
+            .map(|p| (*p).to_string()),
+        udev_rule_text: include_str!("../../udev/60-hantek6022.rules"),
+        last_error,
+        searching,
+    })
 }
 
 // ----- v2: SVG, setups, logger, Bode -------------------------------------------
@@ -565,55 +692,4 @@ pub async fn curve_tone(
     })
     .await
     .map_err(err)?
-}
-
-/// Put a part on the simulator's component tester (v3): "resistor",
-/// "diode", "capacitor", "open" or "short", driven like the tester's
-/// settings say; null puts the demo signals back. Demo source only.
-#[tauri::command]
-pub fn curve_demo(state: State<'_, AppState>, part: Option<String>) -> CmdResult<String> {
-    use ripple_engine::settings::CurveDrive;
-    use ripple_sim::curve::{Component, Drive, curve_tracer};
-    if !matches!(
-        *lock(&state.source),
-        SourceMode::Demo | SourceMode::DemoFallback
-    ) {
-        return Err("demo parts need the demo source".into());
-    }
-    let Some(part) = part else {
-        return state::switch_to(
-            &state.engine,
-            state::open_demo(),
-            &state.serial,
-            &state.source,
-            SourceMode::Demo,
-        )
-        .map(|()| "demo signals".to_string());
-    };
-    let handle = state::demo_handle().ok_or("no simulator")?;
-    let s = state.settings();
-    let c = s.analysis.curve;
-    let drive = match c.drive {
-        CurveDrive::Calibration => Drive::Calibration {
-            hz: s.cal_output_hz,
-        },
-        CurveDrive::Sound | CurveDrive::External => Drive::Sine {
-            hz: c.tone_hz,
-            peak: 2.0,
-        },
-    };
-    let square = matches!(drive, Drive::Calibration { .. });
-    let (component, name) = match part.as_str() {
-        "resistor" => (Component::Resistor { ohms: 2200.0 }, "2.2 kΩ resistor"),
-        "diode" => (Component::SILICON_DIODE, "silicon diode"),
-        "capacitor" if square => (Component::Capacitor { farads: 100e-9 }, "100 nF capacitor"),
-        "capacitor" => (Component::Capacitor { farads: 1e-6 }, "1 µF capacitor"),
-        "open" => (Component::Open, "nothing (open)"),
-        "short" => (Component::Short, "a short"),
-        other => return Err(format!("unknown part {other:?}")),
-    };
-    if !handle.set_signals(curve_tracer(drive, c.ohms, component)) {
-        return Err("the simulator has stopped".into());
-    }
-    Ok(name.to_string())
 }
