@@ -14,5 +14,5 @@ pub mod trigger;
 pub mod units;
 
 pub use calibration::{Calibration, ChannelCalibration, GainCalibration, VoltLut};
-pub use device::{Device, DeviceError, DeviceInfo, DeviceKind};
+pub use device::{Device, DeviceError, DeviceInfo, DeviceKind, NoDevice};
 pub use hw::{CalOutput, ChannelCount, Coupling, DeviceConfig, Gain, SampleRate};

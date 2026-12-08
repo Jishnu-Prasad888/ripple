@@ -940,7 +940,11 @@ impl Processor {
         }
         let cfg = self.applied.unwrap_or_else(|| self.desired_config());
         let s = &mut self.status;
-        s.state = if !self.connected {
+        let no_scope = self
+            .device
+            .as_ref()
+            .is_some_and(|d| d.kind == ripple_core::DeviceKind::None);
+        s.state = if !self.connected || no_scope {
             RunState::Disconnected
         } else {
             match self.mode {

@@ -9,10 +9,12 @@ use std::time::Duration;
 pub enum DeviceKind {
     /// A real Hantek 6022BE.
     Hantek,
-    /// The built-in signal simulator (`--demo`).
+    /// The signal simulator (tests and development only).
     Simulator,
     /// Replay of a saved `.ripple` capture.
     File,
+    /// No scope connected: [`NoDevice`] stands in until one is found.
+    None,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,7 +58,7 @@ pub enum DeviceError {
 /// CH1, CH2 when two channels are on.
 ///
 /// Implementations: `hantek_usb::Hantek6022` (real scope),
-/// `ripple_sim::Simulator` and `ripple_sim::FileReplay`.
+/// `ripple_sim::Simulator`, `ripple_sim::FileReplay` and [`NoDevice`].
 pub trait Device: Send {
     fn info(&self) -> &DeviceInfo;
 
@@ -94,5 +96,62 @@ pub trait Device: Send {
     /// Recommended `read` buffer size in bytes for the current configuration.
     fn preferred_read_size(&self) -> usize {
         64 * 1024
+    }
+}
+
+/// Stands in while no scope is connected: accepts any configuration and
+/// never delivers samples, so the engine idles with an empty screen.
+#[derive(Debug, Clone)]
+pub struct NoDevice {
+    info: DeviceInfo,
+    config: DeviceConfig,
+}
+
+impl NoDevice {
+    pub fn new() -> NoDevice {
+        NoDevice {
+            info: DeviceInfo {
+                kind: DeviceKind::None,
+                name: "No scope".into(),
+                serial: None,
+                firmware: None,
+            },
+            config: DeviceConfig::default(),
+        }
+    }
+}
+
+impl Default for NoDevice {
+    fn default() -> Self {
+        NoDevice::new()
+    }
+}
+
+impl Device for NoDevice {
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
+    fn configure(&mut self, config: &DeviceConfig) -> Result<(), DeviceError> {
+        self.config = *config;
+        Ok(())
+    }
+    fn config(&self) -> DeviceConfig {
+        self.config
+    }
+    fn start(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    fn stop(&mut self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    fn read(&mut self, _buf: &mut [u8], timeout: Duration) -> Result<usize, DeviceError> {
+        std::thread::sleep(timeout);
+        Ok(0)
+    }
+    fn read_calibration(&mut self) -> Result<Option<Calibration>, DeviceError> {
+        Ok(None)
+    }
+    fn write_calibration(&mut self, _calibration: &Calibration) -> Result<(), DeviceError> {
+        Err(DeviceError::Unsupported("no scope connected".into()))
     }
 }

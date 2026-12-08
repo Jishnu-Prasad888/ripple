@@ -35,6 +35,7 @@ impl From<DeviceKind> for SourceKind {
             DeviceKind::Hantek => SourceKind::Hantek,
             DeviceKind::Simulator => SourceKind::Simulator,
             DeviceKind::File => SourceKind::File,
+            DeviceKind::None => SourceKind::None,
         }
     }
 }
