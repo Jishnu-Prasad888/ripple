@@ -98,11 +98,54 @@ impl Hantek6022<NusbConnector> {
     pub fn open() -> Result<Self, DeviceError> {
         Self::open_with(NusbConnector, OpenOptions::default())
     }
+
+    /// Open the device at `bus`/`address`, picked by hand when discovery
+    /// does not recognise it. With firmware 2.10 running it is used as is;
+    /// anything else is taken for a 6022BE (or a clone) without firmware:
+    /// Ripple's firmware is loaded into it, and it must then re-appear as
+    /// 04b5:6022.
+    pub fn open_at(bus: &str, address: u8) -> Result<Self, DeviceError> {
+        let opts = OpenOptions::default();
+        let mut connector = NusbConnector;
+        let boot = connector.open_at(bus, address, false)?;
+        let id = boot.descriptor().id;
+        if id == ID_FIRMWARE {
+            drop(boot);
+            let t = connector.open_at(bus, address, true)?;
+            check_version(t.descriptor())?;
+            return Self::from_transport(connector, t, false, opts);
+        }
+        let chunks =
+            firmware::parse(FIRMWARE_HEX, FIRMWARE_CHUNK).map_err(DeviceError::Firmware)?;
+        {
+            let mut boot = boot;
+            tracing::info!(
+                "uploading firmware {} to {id}",
+                version_string(FIRMWARE_BCD)
+            );
+            firmware::upload(&mut boot, &chunks).map_err(|e| {
+                DeviceError::Firmware(format!(
+                    "{id} did not accept the 6022BE firmware ({e}): it is probably not the scope"
+                ))
+            })?;
+        }
+        let t = wait_for_firmware(&mut connector, &opts)?;
+        Self::from_transport(connector, t, true, opts)
+    }
 }
 
 impl<C: Connector> Hantek6022<C> {
     pub fn open_with(mut connector: C, opts: OpenOptions) -> Result<Self, DeviceError> {
         let (transport, uploaded) = connect(&mut connector, &opts)?;
+        Self::from_transport(connector, transport, uploaded, opts)
+    }
+
+    fn from_transport(
+        connector: C,
+        transport: C::Transport,
+        uploaded: bool,
+        opts: OpenOptions,
+    ) -> Result<Self, DeviceError> {
         let descriptor = transport.descriptor().clone();
         let mut dev = Hantek6022 {
             connector,

@@ -31,6 +31,6 @@ mod fake;
 mod tests;
 
 pub use hantek::{Hantek6022, OpenOptions};
-pub use nusb_transport::{NusbConnector, NusbTransport};
+pub use nusb_transport::{NusbConnector, NusbTransport, UsbDevice, list_usb_devices};
 pub use protocol::UsbId;
 pub use transport::{BulkEvent, Connector, DescriptorInfo, Transport, UsbError};
