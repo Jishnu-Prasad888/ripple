@@ -2,7 +2,7 @@
 // Math, References, Decoders, Analysis, Calibration output.
 
 import { MEASURE_INFO, MEMORY_DEPTHS, SAMPLE_RATES, zoomWording } from "../ipc/defaults";
-import { MEASURE_KINDS, REF_SLOTS, type CurveDrive, type DecoderSettings, type DemoPart, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
+import { MEASURE_KINDS, REF_SLOTS, type CurveDrive, type DecoderSettings, type MeasureChannel, type MeasureKind, type TriggerType } from "../ipc/types";
 import { mathLabel } from "../render/overlay";
 import type { App } from "../state/app";
 import { curveText, decoderChannels, decoderColorChannel, decoderName, decoderSummary, sourceName, triggerTypeName } from "../state/describe";
@@ -1036,25 +1036,6 @@ export class ControlPanel {
         (v) => app.update((s) => (s.analysis.curve.toneLevel = v)),
       ),
     );
-    let demoPart: DemoPart | "" = "";
-    const demo = this.add(
-      select<DemoPart | "">(
-        "Demo part",
-        [
-          { value: "", label: "None" },
-          { value: "resistor", label: "Resistor" },
-          { value: "diode", label: "Diode" },
-          { value: "capacitor", label: "Capacitor" },
-          { value: "open", label: "Open" },
-          { value: "short", label: "Short" },
-        ],
-        () => demoPart,
-        (v) => {
-          demoPart = v;
-          void app.run("Demo part", () => app.backend.curveDemo(v || null)).then((name) => name && v && app.toast(`Simulating a ${name}`, "info"));
-        },
-      ),
-    );
     const readout = h("p", { class: "curve-readout", role: "status", "aria-live": "polite" });
     const wiring = h(
       "p",
@@ -1062,13 +1043,12 @@ export class ControlPanel {
       "Drive → series resistor → CH2. CH1 on the node between the resistor and the part; the part's other leg and both probe grounds to ground. The XY view plots the part's voltage against its current.",
     );
     const driveNote = h("p", { class: "ctl-note" });
-    const body = group("sub-list", [ohms, drive, toneHz, toneLevel, demo], [readout, driveNote, wiring]);
+    const body = group("sub-list", [ohms, drive, toneHz, toneLevel], [readout, driveNote, wiring]);
     this.controls.push(body);
     this.dynamic.push(() => {
       const x = c();
       body.el.hidden = !x.enabled;
       toneHz.el.hidden = toneLevel.el.hidden = x.drive !== "sound";
-      demo.el.hidden = app.status.source.kind !== "simulator";
       setText(readout, x.enabled ? curveText(app.status.curve) : "");
       setText(
         driveNote,

@@ -10,6 +10,7 @@ import { JitterSheet, SpectrogramSheet, TrendSheet } from "./ui/analysissheets";
 import { BodeSheet } from "./ui/bode";
 import { CalibrationWizard } from "./ui/calibration";
 import { ChangeSheet } from "./ui/changesheet";
+import { ConnectDialog } from "./ui/connectdialog";
 import { ReportSheet } from "./ui/reportsheet";
 import { AutomationSheet } from "./ui/automationsheet";
 import { CurveTone } from "./state/curvetone";
@@ -56,6 +57,7 @@ async function main(): Promise<void> {
   const spectrogram = new SpectrogramSheet(app);
   const search = new SearchSheet(app);
   const automation = new AutomationSheet(app);
+  const connect = new ConnectDialog(app, { openCapture: () => void openCaptureFlow(app) });
   new CurveTone(app);
   const report = new ReportSheet(app, () => {
     const r = scope.el.getBoundingClientRect();
@@ -106,6 +108,7 @@ async function main(): Promise<void> {
     openSpectrogram: () => spectrogram.toggle(),
     openSearch: () => search.toggle(),
     searchStep: (dir) => search.step(dir),
+    openConnect: () => connect.open(),
   };
   const actions = buildActions(app, hooks);
   const byId = new Map(actions.map((a) => [a.id, a]));
@@ -128,7 +131,7 @@ async function main(): Promise<void> {
   void setups.refresh();
   // Dev builds expose the app for scripted UI checks (Playwright screenshots).
   if (import.meta.env.DEV) (window as unknown as { __ripple: unknown }).__ripple = { app, actions: byId, svg: () => buildSvgNow() };
-  if (backend.kind === "mock") app.toast("Demo mode: synthetic signals from the in-browser mock engine", "info");
+  if (backend.kind === "mock") app.toast("Browser preview: synthetic signals from the in-browser mock engine", "info");
 }
 
 void main();

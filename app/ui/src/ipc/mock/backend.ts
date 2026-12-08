@@ -39,6 +39,8 @@ import {
   type SigrokDecoded,
   type SigrokStatus,
   type Status,
+  type UsbDevice,
+  type UsbScan,
 } from "../types";
 import { EyeAccumulator, histogram, maskEnvelope, maskFails } from "./analysis";
 import { solveCurve, type MockDrive } from "./curve";
@@ -200,7 +202,9 @@ export class MockBackend implements Backend {
   private refs: (Float32Array | null)[] = new Array(REF_SLOTS).fill(null);
   private captures: StoredCapture[] = [];
   private file: StoredCapture | null = null;
-  private hardware = false;
+  /** No scope: the state the desktop app is in when none is found. The page
+   *  starts like this with `?scope=none`. */
+  private hardware = typeof location !== "undefined" && new URLSearchParams(location.search).get("scope") === "none";
   private calibrated = true;
   private dirty = true;
   private statusDirty = true;
@@ -884,9 +888,7 @@ export class MockBackend implements Backend {
     const clipping: [boolean, boolean] = [this.model.clipping(0, s.channels[0]) && s.channels[0].enabled, this.model.clipping(1, s.channels[1]) && s.channels[1].enabled];
     const zoom: [boolean, boolean] = [g[0].digitalZoom, g[1].digitalZoom];
     const messages: Badge[] = [];
-    if (this.hardware) {
-      messages.push({ level: "error", code: "no-device", text: "No Hantek 6022BE found. Plug it in, or switch to the demo source." });
-    } else {
+    if (!this.hardware) {
       if (clipping[0]) messages.push({ level: "error", code: "clip-ch1", text: "CH1 clipping: the signal exceeds the hardware range" });
       if (clipping[1]) messages.push({ level: "error", code: "clip-ch2", text: "CH2 clipping: the signal exceeds the hardware range" });
       if (zoom[0] && s.channels[0].enabled) messages.push({ level: "info", code: "zoom-ch1", text: zoomWording(0, g[0].gain, s.channels[0].voltsPerDiv, s.channels[0].probe).long });
@@ -901,7 +903,7 @@ export class MockBackend implements Backend {
     const status: Status = {
       state: this.hardware ? "disconnected" : this.state,
       source: this.hardware
-        ? { kind: "none", name: "Hantek 6022BE", serial: null, firmware: null, connected: false, file: null }
+        ? { kind: "none", name: "No scope", serial: null, firmware: null, connected: true, file: null }
         : this.file
           ? { kind: "file", name: this.file.info.name, serial: null, firmware: null, connected: true, file: this.file.info.path }
           : { kind: "simulator", name: "Demo signal", serial: "SIM-0001", firmware: "mock", connected: true, file: null },
@@ -1294,7 +1296,8 @@ export class MockBackend implements Backend {
     this.statusDirty = true;
   }
 
-  async connectDemo(): Promise<void> {
+  /** The mock's "scope": back to the synthetic signals. */
+  private connectMockScope(): void {
     this.hardware = false;
     this.file = null;
     this.state = "running";
@@ -1304,9 +1307,32 @@ export class MockBackend implements Backend {
 
   async connectHardware(): Promise<void> {
     await sleep(300);
-    this.hardware = true;
-    this.state = "disconnected";
-    this.changed();
+    if (this.hardware) throw new Error("no Hantek 6022BE found");
+  }
+
+  async listUsbDevices(): Promise<UsbScan> {
+    await sleep(60);
+    const dev = (bus: string, address: number, id: string, kind: UsbDevice["kind"], product: string | null, manufacturer: string | null, accessible = true): UsbDevice => ({ bus, address, id, kind, product, manufacturer, serial: null, accessible });
+    return {
+      devices: [
+        dev("1", 7, "04b4:8613", "fx2", null, null),
+        dev("1", 4, "046d:c52b", "other", "USB Receiver", "Logitech"),
+        dev("1", 5, "0bda:0129", "other", "USB2.0-CRW", "Generic", false),
+        dev("1", 1, "1d6b:0002", "hub", "xHCI Host Controller", "Linux Foundation", false),
+      ],
+      udevRule: null,
+      udevRuleText: 'ATTR{idVendor}=="04b4", ATTR{idProduct}=="6022", TAG+="uaccess", GROUP="plugdev", MODE="0660"\nATTR{idVendor}=="04b5", ATTR{idProduct}=="6022", TAG+="uaccess", GROUP="plugdev", MODE="0660"\n',
+      lastError: this.hardware ? "no Hantek 6022BE found" : null,
+      searching: this.hardware,
+    };
+  }
+
+  async connectUsb(bus: string, address: number): Promise<void> {
+    await sleep(900);
+    const d = (await this.listUsbDevices()).devices.find((x) => x.bus === bus && x.address === address);
+    if (!d) throw new Error("not found");
+    if (d.kind !== "fx2") throw new Error(`${d.id} did not accept the 6022BE firmware (request stalled): it is probably not the scope`);
+    this.connectMockScope();
   }
 
   // ---- v2 commands ----
@@ -1344,6 +1370,7 @@ export class MockBackend implements Backend {
     // The demo has no sound card to drive; its demo parts play a sine instead.
   }
 
+  /** Development only (README screenshots, UI checks): a part on the tester. */
   async curveDemo(part: DemoPart | null): Promise<string> {
     this.demoPart = part;
     if (!part) {

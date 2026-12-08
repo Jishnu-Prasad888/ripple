@@ -11,7 +11,6 @@ import type {
   CalibrationStep,
   CaptureInfo,
   ChannelIndex,
-  DemoPart,
   ExportFormat,
   MeasureChannel,
   RemoteConfig,
@@ -21,6 +20,7 @@ import type {
   Settings,
   SetupInfo,
   Status,
+  UsbScan,
 } from "./types";
 
 const FILTERS: Record<SaveKind, { name: string; extensions: string[] }> = {
@@ -98,11 +98,14 @@ export class TauriBackend implements Backend {
   calibrationReset(): Promise<void> {
     return invoke("calibration_reset");
   }
-  connectDemo(): Promise<void> {
-    return invoke("connect_demo");
-  }
   connectHardware(): Promise<void> {
     return invoke("connect_hardware");
+  }
+  listUsbDevices(): Promise<UsbScan> {
+    return invoke<UsbScan>("list_usb_devices");
+  }
+  connectUsb(bus: string, address: number): Promise<void> {
+    return invoke("connect_usb", { bus, address });
   }
 
   getAutomation(): Promise<AutomationState> {
@@ -116,9 +119,6 @@ export class TauriBackend implements Backend {
   }
   curveTone(on: boolean, freq: number, level: number, device: string | null): Promise<void> {
     return invoke("curve_tone", { on, freq, level, device });
-  }
-  curveDemo(part: DemoPart | null): Promise<string> {
-    return invoke<string>("curve_demo", { part });
   }
   saveReport(html: string, path: string | null): Promise<string> {
     return invoke<string>("save_report", { html, path });

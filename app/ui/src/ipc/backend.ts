@@ -10,7 +10,6 @@ import type {
   CalibrationStep,
   CaptureInfo,
   ChannelIndex,
-  DemoPart,
   ExportFormat,
   MeasureChannel,
   RemoteConfig,
@@ -20,6 +19,7 @@ import type {
   Settings,
   SetupInfo,
   Status,
+  UsbScan,
 } from "./types";
 
 /** Kinds of file the save picker knows. */
@@ -44,8 +44,12 @@ export interface Backend {
   calibrationMeasure(step: CalibrationStep, channel: ChannelIndex): Promise<CalibrationResult>;
   calibrationCommit(toEeprom: boolean): Promise<void>;
   calibrationReset(): Promise<void>;
-  connectDemo(): Promise<void>;
+  /** Find the scope by its USB IDs and switch to it. */
   connectHardware(): Promise<void>;
+  /** v3: every USB device, the udev rule and the last error, for the "No scope" dialog. */
+  listUsbDevices(): Promise<UsbScan>;
+  /** v3: open the device at bus/address as the scope, loading the firmware if needed. */
+  connectUsb(bus: string, address: number): Promise<void>;
   // v2
   saveSvg(svg: string, path: string | null): Promise<string>;
   /** Write an HTML report (v3); null = the captures directory. */
@@ -56,8 +60,6 @@ export interface Backend {
   setActions(actions: ActionsConfig): Promise<AutomationState>;
   /** v3: the component tester's sound-card sine; level 0–1. */
   curveTone(on: boolean, freq: number, level: number, device: string | null): Promise<void>;
-  /** v3: a part on the simulator's tester (demo source only); null = the demo signals. Returns its name. */
-  curveDemo(part: DemoPart | null): Promise<string>;
   listSetups(): Promise<SetupInfo[]>;
   saveSetup(name: string): Promise<void>;
   loadSetup(name: string): Promise<Settings>;

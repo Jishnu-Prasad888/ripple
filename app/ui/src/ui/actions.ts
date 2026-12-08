@@ -35,6 +35,8 @@ export interface UiHooks {
   openSpectrogram(): void;
   openSearch(): void;
   searchStep(dir: 1 | -1): void;
+  /** The "No scope" dialog: USB devices and troubleshooting. */
+  openConnect(): void;
 }
 
 export interface Action {
@@ -319,8 +321,7 @@ export function buildActions(app: App, ui: UiHooks): Action[] {
     { id: "overlay", title: "Performance overlay", group: "View", keys: ["F12", "Ctrl+D"], run: () => app.updateView((v) => (v.overlay = !v.overlay)) },
     { id: "palette", title: "Command palette", group: "View", keys: ["Ctrl+K"], run: () => ui.openPalette() },
     { id: "calibration", title: "Calibration wizard", group: "Acquisition", run: () => ui.openCalibration() },
-    { id: "demo", title: "Use the demo signal source", group: "Acquisition", run: () => void app.run("Connect demo", () => app.backend.connectDemo()) },
-    { id: "hardware", title: "Connect to the Hantek 6022BE", group: "Acquisition", run: () => void app.run("Connect", () => app.backend.connectHardware()) },
+    { id: "hardware", title: "Find the scope (USB devices, troubleshooting)", group: "Acquisition", run: () => ui.openConnect() },
     { id: "help", title: "Keyboard shortcuts", group: "Help", keys: ["?"], run: () => ui.openHelp() },
   ];
 

@@ -484,8 +484,37 @@ export interface CurveStatus {
   iPp: number;
 }
 
-/** Demo parts the simulator can put on the tester. */
+/** Demo parts the browser mock can put on the tester (development only). */
 export type DemoPart = "resistor" | "diode" | "capacitor" | "open" | "short";
+
+/** What Ripple makes of a USB device (v3). */
+export type UsbDeviceKind = "scope" | "scope-no-firmware" | "scope-other-firmware" | "fx2" | "hub" | "other";
+
+/** A device on the bus, for picking the scope by hand (v3). */
+export interface UsbDevice {
+  bus: string;
+  address: number;
+  /** "04b5:6022". */
+  id: string;
+  manufacturer: string | null;
+  product: string | null;
+  serial: string | null;
+  kind: UsbDeviceKind;
+  /** Ripple may open it (udev rule or permissions). */
+  accessible: boolean;
+}
+
+/** The "No scope" dialog's view of the bus (v3). */
+export interface UsbScan {
+  devices: UsbDevice[];
+  /** Where the udev rule is installed, or null. */
+  udevRule: string | null;
+  udevRuleText: string;
+  /** Why the last attempt to open the scope failed. */
+  lastError: string | null;
+  /** No scope is connected and Ripple looks for one every two seconds. */
+  searching: boolean;
+}
 
 export interface FftSettings {
   enabled: boolean;

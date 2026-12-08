@@ -128,7 +128,9 @@ export class StatusBar {
     this.fileChip = h("div", { class: "sb-file", hidden: true, title: "Replaying a saved capture, not live data" }, icon(ICONS.file, 13), h("span", {}, "File"));
     this.sourceDot = h("span", { class: "sb-dot" });
     this.sourceText = h("span", { class: "sb-source-text" });
-    this.source = h("div", { class: "sb-source" }, this.sourceDot, this.sourceText);
+    // A button: with no scope it opens the "No oscilloscope found" dialog.
+    this.source = h("button", { class: "sb-source", type: "button" }, this.sourceDot, this.sourceText);
+    this.source.addEventListener("click", run("hardware"));
 
     this.el = h(
       "header",
@@ -313,14 +315,15 @@ export class StatusBar {
     const src = st.source;
     this.fileChip.hidden = src.kind !== "file";
     if (src.kind === "file") this.fileChip.title = `Replaying ${src.file ?? src.name}. Close it from the command palette to go back to live.`;
-    toggleClass(this.sourceDot, "ok", src.connected);
-    const parts = [src.kind === "simulator" ? "Demo" : src.name];
+    toggleClass(this.sourceDot, "ok", src.connected && src.kind !== "none");
+    toggleClass(this.source, "missing", src.kind === "none");
+    const parts = [src.kind === "simulator" ? "Simulator" : src.kind === "none" ? "No scope" : src.name];
     if (src.kind === "hantek" && src.serial) parts.push(src.serial);
     if (src.firmware && src.kind === "hantek") parts.push(`fw ${src.firmware}`);
     if (src.kind === "file") parts[0] = src.name;
-    if (!src.connected && src.kind !== "file") parts.push("not connected");
+    if (!src.connected && src.kind !== "file" && src.kind !== "none") parts.push("not connected");
     setText(this.sourceText, parts.join(" · "));
-    this.source.title = [src.name, src.serial && `Serial ${src.serial}`, src.firmware && `Firmware ${src.firmware}`, st.calibrated ? "Calibrated" : "Not calibrated"].filter(Boolean).join("\n");
+    this.source.title = src.kind === "none" ? "No scope connected: click for USB devices and troubleshooting" : [src.name, src.serial && `Serial ${src.serial}`, src.firmware && `Firmware ${src.firmware}`, st.calibrated ? "Calibrated" : "Not calibrated"].filter(Boolean).join("\n");
     this.fit();
   }
 }
