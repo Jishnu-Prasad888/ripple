@@ -217,15 +217,35 @@ rejected promise with a string message.
 | `set_reference` | `{ slot: number, channel: 0 \| 1 \| 2 \| null }` | `void` | Copy a channel into a reference slot; null clears |
 | `save_capture` | `{ path: string \| null, note: string, tags: string[] }` | `string` | null path = default `~/Documents/Ripple/ripple_<timestamp>.ripple`; returns path |
 | `open_capture` | `{ path: string }` | `void` | Switches the source to file replay |
-| `close_capture` | — | `void` | Back to live (or demo) |
+| `close_capture` | — | `void` | Back to live: the scope, or "no scope" (`source.kind: "none"`) if none is found |
 | `export_capture` | `{ path: string, format: "csv" \| "npy" \| "wav" \| "sr" \| "vcd" }` | `void` | Current record. `sr` and `vcd` are v3; see "Interchange exports" |
 | `list_captures` | — | `CaptureInfo[]` | Files in the captures directory |
 | `save_screenshot` | `{ pngBase64: string, copy: boolean }` | `string` | `copy: false` saves to `~/Pictures/Ripple/ripple_<timestamp>.png` and returns the path. `copy: true` copies the image to the clipboard instead and returns the literal string `"clipboard"` |
 | `calibration_measure` | `{ step: "zero" \| "gain", channel: 0 \| 1 }` | `CalibrationResult` | Wizard steps; uses the scope's own calibration output for gain |
 | `calibration_commit` | `{ toEeprom: boolean }` | `void` | Save to config file (always) and optionally to EEPROM |
 | `calibration_reset` | — | `void` | Back to factory/EEPROM values |
-| `connect_demo` | — | `void` | Use the simulator as the source |
-| `connect_hardware` | — | `void` | Try the real scope |
+| `connect_hardware` | — | `void` | Find the scope by its USB IDs and switch to it; rejects with the reason when none opens |
+| `list_usb_devices` | — | `UsbScan` | v3: every USB device, the udev rule and the last open error, for the "No oscilloscope found" dialog |
+| `connect_usb` | `{ bus: string, address: number }` | `void` | v3: open the device picked by hand. A 6022BE running firmware 2.10 is used as is; anything else gets Ripple's firmware loaded and must re-appear as 04b5:6022 |
+
+With no scope the source is `kind: "none"` (name "No scope"), the state is
+`disconnected`, and the app looks for the scope every two seconds. There
+is no simulator source in the app.
+
+```ts
+type UsbDeviceKind = "scope" | "scope-no-firmware" | "scope-other-firmware" | "fx2" | "hub" | "other";
+interface UsbDevice { bus: string; address: number; id: string /* "04b5:6022" */;
+                      manufacturer: string | null; product: string | null; serial: string | null;
+                      kind: UsbDeviceKind; accessible: boolean }
+interface UsbScan { devices: UsbDevice[]; udevRule: string | null /* installed path */;
+                    udevRuleText: string; lastError: string | null; searching: boolean }
+```
+
+`kind` is `scope` for 04b5:6022, `scope-no-firmware` for 04b4:6022,
+`scope-other-firmware` for 1d50:608e (sigrok's fx2lafw, loaded by
+OpenHantek or PulseView), `fx2` for a blank Cypress FX2 (04b4:8613),
+`hub` for class 9. `accessible` is false when Ripple may not open the
+device node (no udev rule). Likely scopes come first.
 
 ```ts
 interface CaptureInfo { path: string; name: string; timestamp: string; note: string; tags: string[];
@@ -586,16 +606,10 @@ sound card's sample rate.
 | Command | Args | Returns | Notes |
 | --- | --- | --- | --- |
 | `curve_tone` | `{ on: boolean, freq: number, level: number, device: string \| null }` | `void` | Starts, retunes or stops the sound-card sine; `level` 0–1; `device` null = default output |
-| `curve_demo` | `{ part: DemoPart \| null }` | `string` | Demo source only: puts a part on the simulator's tester, driven as `analysis.curve` says; returns its name. `null` restores the demo signals |
 
-```ts
-type DemoPart = "resistor" | "diode" | "capacitor" | "open" | "short";
-```
-
-The demo parts are a 2.2 kΩ resistor, a silicon diode, a 1 µF capacitor
-(100 nF with the calibration drive), nothing and a short, behind
-`analysis.curve.ohms`, with the calibration output's 0–2 V square or a
-2 V-peak sine at `toneHz` for the other drives.
+The browser mock (development only) can put a part on its tester for UI
+work: a 2.2 kΩ resistor, a silicon diode, a 1 µF capacitor, nothing or a
+short. The desktop app has no simulated parts.
 
 ### Measurement table (v3)
 

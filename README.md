@@ -24,7 +24,7 @@ Rust core, Tauri 2 shell, and a WebGL2 waveform renderer.
 | ![Component tester drawing a diode's I-V curve in XY mode](docs/images/component-tester.png) | ![Measure panel with the measurement table switched on for CH1 and CH2](docs/images/measure.png) |
 | **Component tester**: a diode's I–V curve | **Measurements**: the table and the Measure panel |
 
-Screenshots are from the built-in demo (`--demo`), which uses simulated signals.
+Screenshots are from the browser preview (`npm --prefix app/ui run dev`), which uses simulated signals.
 
 ## Install the udev rule (once)
 
@@ -52,12 +52,21 @@ The `.deb` package pulls in the runtime libraries by itself.
 
 ```sh
 npm --prefix app/ui ci && npm --prefix app/ui run build   # frontend → app/ui/dist
-cargo run --release -p ripple             # real scope (falls back to demo signals)
-cargo run --release -p ripple -- --demo   # simulator only
+cargo run --release -p ripple
 ```
 
-With no scope attached Ripple shows simulated signals and switches to the
-real scope as soon as it is plugged in.
+Ripple connects to the scope by itself. With none attached it opens a
+**No oscilloscope found** dialog. The dialog:
+
+- keeps looking every two seconds;
+- says what is likely wrong (a missing udev rule, no permission, another
+  program's firmware, a power-only cable);
+- has a ready-to-paste command that installs the udev rule;
+- lists every USB device, so you can pick the scope by hand when
+  discovery does not recognise it (a clone, for example). Ripple loads
+  its firmware into the device you pick.
+
+Saved captures open without a scope.
 
 **Frontend development** (hot reload): run `npm --prefix app/ui run dev`
 in one terminal and `cargo run -p ripple --no-default-features` in another.
