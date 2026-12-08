@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "hantek-usb"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "ihex",
  "nusb",
@@ -3364,7 +3364,7 @@ dependencies = [
 
 [[package]]
 name = "ripple"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -3389,7 +3389,7 @@ dependencies = [
 
 [[package]]
 name = "ripple-cli"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3403,7 +3403,7 @@ dependencies = [
 
 [[package]]
 name = "ripple-core"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "proptest",
  "rtrb",
@@ -3414,7 +3414,7 @@ dependencies = [
 
 [[package]]
 name = "ripple-dsp"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "criterion",
  "proptest",
@@ -3426,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "ripple-engine"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crossbeam-channel",
  "libloading",
@@ -3443,7 +3443,7 @@ dependencies = [
 
 [[package]]
 name = "ripple-file"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "csv",
@@ -3460,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "ripple-sim"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crossbeam-channel",
  "ripple-core",
